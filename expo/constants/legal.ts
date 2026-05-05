@@ -4,4 +4,4 @@
  */
 export const PRIVACY_POLICY_URL =
   process.env.EXPO_PUBLIC_PRIVACY_POLICY_URL ??
-  'https://christianappsfamily.github.io/daniel-fast-calculator/privacy/';
+  'https://christianappsfamily.github.io/daniel-fast-calculator/privacy.html';
