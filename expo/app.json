@@ -17,9 +17,6 @@
       "supportsTablet": false,
       "bundleIdentifier": "com.christianappempire.danielfast",
       "infoPlist": {
-        "UIBackgroundModes": [
-          "audio"
-        ],
         "NSMicrophoneUsageDescription": "Allow $(PRODUCT_NAME) to access your microphone",
         "NSUserTrackingUsageDescription": "This identifier will be used to deliver personalized ads to you."
       }

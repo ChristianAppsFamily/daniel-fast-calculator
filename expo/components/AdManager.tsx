@@ -138,7 +138,7 @@ export const initializeAds = async (): Promise<void> => {
     console.log('[Ads] Mobile ads initialized successfully');
     globalAdStatus.initialized = true;
 
-    // Sample units: allow personalized requests (better fill). Production: respect ATT.
+    // Respect ATT on iOS: personalized only when granted. Else use non-personalized.
     interstitialNpaOnly = useProductionAdUnits ? !personalizedOk : false;
     bannerRequestNpaOnly = interstitialNpaOnly;
 
