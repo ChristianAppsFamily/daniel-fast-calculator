@@ -1,0 +1,2 @@
+function repeat(i){let f=db.history[i];draft={type:f.type,start:local(Date.now()),hours:Math.max(.25,Math.round((f.goal||f.end-f.start)/H*4)/4)};editing=false;go('Calculator')}
+function historyView(){return db.history.map((f,i)=>`<article><div class="row"><h2>${f.type}</h2><small>${+((f.end-f.start)/H).toFixed(1)}h saved</small></div><p>${fmt(f.start)} → ${fmt(f.end)}</p><button onclick="repeat(${i})">Repeat fast ↗</button></article>`).join('')||'<article>No saved sessions yet.</article>'}

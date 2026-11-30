@@ -2,29 +2,41 @@
   "expo": {
     "name": "Daniel Fast Calculator",
     "slug": "fastcalc-daniel-fast-timer",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "rork-app",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "splash": {
-      "image": "./assets/images/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
+      "image": "./assets/images/splash-screen.png",
+      "resizeMode": "cover",
+      "backgroundColor": "#000000"
     },
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.christianappempire.danielfast",
+      "appStoreUrl": "https://apps.apple.com/us/app/daniel-fast-calculator/id6762534882",
+      "buildNumber": "3",
+      "splash": {
+        "image": "./assets/images/splash-screen.png",
+        "resizeMode": "cover",
+        "backgroundColor": "#000000"
+      },
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Allow $(PRODUCT_NAME) to access your microphone",
-        "NSUserTrackingUsageDescription": "This identifier will be used to deliver personalized ads to you."
+        "NSUserTrackingUsageDescription": "This identifier will be used to deliver personalized ads to you. We respect your choice — declining will not affect app functionality."
       }
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#ffffff"
+      },
+      "splash": {
+        "image": "./assets/images/splash-screen.png",
+        "resizeMode": "cover",
+        "backgroundColor": "#000000"
       },
       "package": "com.christianappempire.danielfast",
       "permissions": [
@@ -39,6 +51,15 @@
     },
     "plugins": [
       "./plugins/withAppGroupEntitlements.js",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/splash-screen.png",
+          "resizeMode": "cover",
+          "backgroundColor": "#000000",
+          "enableFullScreenImage_legacy": true
+        }
+      ],
       [
         "expo-router",
         {
@@ -65,7 +86,7 @@
       [
         "expo-tracking-transparency",
         {
-          "userTrackingPermission": "This identifier will be used to deliver personalized ads to you."
+          "userTrackingPermission": "This identifier will be used to deliver personalized ads to you. We respect your choice — declining will not affect app functionality."
         }
       ],
       [

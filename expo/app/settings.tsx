@@ -11,13 +11,14 @@ import {
   Linking,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Clock, Bell, Gift, Sun, Moon, Smartphone, Shield, RefreshCw, ExternalLink } from 'lucide-react-native';
+import { Clock, Bell, Gift, Sun, Moon, Smartphone, Shield, RefreshCw, ExternalLink, Star } from 'lucide-react-native';
+import { openAppStoreReviewPage } from '@/utils/appStoreReview';
+import { markUserRated } from '@/utils/appEngagement';
 import * as Haptics from 'expo-haptics';
 import { useFasting } from '@/contexts/FastingContext';
 import { useTheme, AppearanceMode } from '@/contexts/ThemeContext';
 import { usePurchase } from '@/contexts/PurchaseContext';
 import { PRIVACY_POLICY_URL } from '@/constants/legal';
-import { BannerAdComponent } from '@/components/AdManager';
 
 interface SettingRowProps {
   icon: React.ReactNode;
@@ -118,6 +119,42 @@ export default function SettingsScreen() {
     setAppearanceMode(mode);
   }, [setAppearanceMode]);
 
+  const handleRateAppPress = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    void (async () => {
+      const opened = await openAppStoreReviewPage();
+      if (opened) {
+        await markUserRated();
+      }
+    })();
+  }, []);
+
+  const handleEnableDailyRemindersPress = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    void (async () => {
+      const Notifications = await import('expo-notifications');
+      const { status: existing } = await Notifications.getPermissionsAsync();
+      if (existing === 'granted') {
+        Alert.alert('Notifications enabled', 'Daily reminders are already allowed for this app.');
+        return;
+      }
+      if (existing === 'denied') {
+        Alert.alert(
+          'Notifications disabled',
+          'Enable notifications for Daniel Fast Calculator in Settings → Notifications.',
+        );
+        return;
+      }
+      const { status } = await Notifications.requestPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert(
+          'Permission not granted',
+          'You can enable notifications later in Settings → Notifications.',
+        );
+      }
+    })();
+  }, []);
+
   const handlePurchasePress = async () => {
     if (hasPurchased) {
       Alert.alert('Already Purchased', 'You have already removed ads. Thank you for your support!');
@@ -169,10 +206,6 @@ export default function SettingsScreen() {
         style={styles.scrollView}
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 40 }]}
       >
-      <View style={styles.headerBannerSlot}>
-        <BannerAdComponent />
-      </View>
-
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Appearance</Text>
         <View style={styles.sectionCard}>
@@ -223,6 +256,24 @@ export default function SettingsScreen() {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Notifications</Text>
         <View style={styles.sectionCard}>
+          <TouchableOpacity
+            style={styles.linkRow}
+            onPress={handleEnableDailyRemindersPress}
+            activeOpacity={0.7}
+            testID="enable-daily-reminders-button"
+          >
+            <View style={styles.linkRowIcon}>
+              <Bell size={22} color={colors.primary} />
+            </View>
+            <View style={styles.linkRowContent}>
+              <Text style={styles.linkRowTitle}>Daily Reminders</Text>
+              <Text style={styles.linkRowSubtitle}>
+                Turn on notifications for gentle daily encouragement
+              </Text>
+            </View>
+            <Text style={styles.linkRowArrow}>→</Text>
+          </TouchableOpacity>
+          <View style={styles.divider} />
           <SettingRow
             icon={<Bell size={22} color={colors.primary} />}
             title="Reminder Sound"
@@ -232,6 +283,27 @@ export default function SettingsScreen() {
             testID="reminder-sound-toggle"
             colors={colors}
           />
+        </View>
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Support</Text>
+        <View style={styles.sectionCard}>
+          <TouchableOpacity
+            style={styles.linkRow}
+            onPress={handleRateAppPress}
+            activeOpacity={0.7}
+            testID="rate-app-button"
+          >
+            <View style={styles.linkRowIcon}>
+              <Star size={22} color={colors.primary} />
+            </View>
+            <View style={styles.linkRowContent}>
+              <Text style={styles.linkRowTitle}>Rate This App</Text>
+              <Text style={styles.linkRowSubtitle}>Leave a review on the App Store</Text>
+            </View>
+            <Text style={styles.linkRowArrow}>→</Text>
+          </TouchableOpacity>
         </View>
       </View>
 
@@ -409,13 +481,6 @@ const createStyles = (colors: ReturnType<typeof useTheme>['colors']) => StyleShe
   content: {
     padding: 20,
   },
-  headerBannerSlot: {
-    marginHorizontal: -20,
-    marginTop: -4,
-    marginBottom: 12,
-    paddingTop: 4,
-    alignItems: 'center',
-  },
   section: {
     marginBottom: 28,
   },
@@ -578,6 +643,39 @@ const createStyles = (colors: ReturnType<typeof useTheme>['colors']) => StyleShe
     fontSize: 13,
     color: colors.textSecondary,
     lineHeight: 19,
+  },
+  linkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+  },
+  linkRowIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: colors.primaryLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  linkRowContent: {
+    flex: 1,
+    marginLeft: 14,
+    marginRight: 12,
+  },
+  linkRowTitle: {
+    fontSize: 16,
+    fontWeight: '500' as const,
+    color: colors.text,
+    marginBottom: 2,
+  },
+  linkRowSubtitle: {
+    fontSize: 13,
+    color: colors.textSecondary,
+    lineHeight: 18,
+  },
+  linkRowArrow: {
+    fontSize: 20,
+    color: colors.primary,
   },
   privacyPolicyButton: {
     flexDirection: 'row',

@@ -7,17 +7,17 @@ import mobileAds, {
   AdEventType,
   TestIds,
 } from 'react-native-google-mobile-ads';
-import { requestTrackingPermissionsAsync } from 'expo-tracking-transparency';
+import {
+  getTrackingPermissionsAsync,
+  requestTrackingPermissionsAsync,
+} from 'expo-tracking-transparency';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { USE_TEST_ADS } from '@/constants/ads';
 
 const SHOW_AD_DEBUG = __DEV__;
 
-/**
- * Use real AdMob unit IDs only when explicitly enabled (e.g. EAS production / App Store).
- * Otherwise use Google's sample units so Xcode Debug *and* Release builds always receive fill.
- */
-const useProductionAdUnits =
-  process.env.EXPO_PUBLIC_ADMOB_USE_PRODUCTION_UNITS === '1';
+/** Production AdMob units whenever USE_TEST_ADS is false (App Store / Release). */
+const useProductionAdUnits = !USE_TEST_ADS;
 
 const PROD_BANNER_UNIT = Platform.select({
   ios: 'ca-app-pub-3002325591150738/9683450640',
@@ -40,7 +40,7 @@ const INTERSTITIAL_AD_UNIT_ID = useProductionAdUnits
 function parseTestDeviceIdsFromEnv(): string[] {
   const raw = process.env.EXPO_PUBLIC_ADMOB_TEST_DEVICE_IDS;
   if (!raw?.trim()) return [];
-  return raw.split(',').map((s) => s.trim()).filter(Boolean);
+  return raw.split(',').map((s: string) => s.trim()).filter(Boolean);
 }
 
 /**
@@ -100,7 +100,29 @@ let globalAdStatus: AdStatus = {
 
 export const getAdStatus = (): AdStatus => ({ ...globalAdStatus });
 
-export const initializeAds = async (): Promise<void> => {
+let adsBootstrapPromise: Promise<void> | null = null;
+
+async function requestAttPermissionOnIos(): Promise<boolean> {
+  const existing = await getTrackingPermissionsAsync();
+  console.log('[Ads] ATT current status:', existing.status);
+
+  if (existing.status === 'undetermined') {
+    console.log('[Ads] Requesting ATT permission (UI must be visible)...');
+    const { status } = await requestTrackingPermissionsAsync();
+    console.log('[Ads] ATT permission status:', status);
+    globalAdStatus.attStatus = status;
+    return status === 'granted';
+  }
+
+  globalAdStatus.attStatus = existing.status;
+  return existing.status === 'granted';
+}
+
+/**
+ * Request ATT (iOS) then initialize AdMob. Call only after the first screen is on screen
+ * (e.g. tabs layout + InteractionManager), not from root layout mount.
+ */
+async function runAdsBootstrap(): Promise<void> {
   try {
     if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
       console.log('[Ads] Skipping initialization - not on mobile platform');
@@ -116,11 +138,7 @@ export const initializeAds = async (): Promise<void> => {
     let personalizedOk = false;
 
     if (Platform.OS === 'ios') {
-      console.log('[Ads] Requesting ATT permission...');
-      const { status } = await requestTrackingPermissionsAsync();
-      console.log('[Ads] ATT permission status:', status);
-      globalAdStatus.attStatus = status;
-      personalizedOk = status === 'granted';
+      personalizedOk = await requestAttPermissionOnIos();
     }
 
     const testDeviceIdentifiers = buildTestDeviceIdentifiers();
@@ -149,13 +167,29 @@ export const initializeAds = async (): Promise<void> => {
   } finally {
     signalMobileAdsReady();
   }
+}
+
+/** Single entry: waits for UI, then ATT → AdMob. Safe to call once from tab layout. */
+export function bootstrapAdsAfterUiReady(): Promise<void> {
+  if (!adsBootstrapPromise) {
+    adsBootstrapPromise = runAdsBootstrap();
+  }
+  return adsBootstrapPromise;
+}
+
+/** @deprecated Use bootstrapAdsAfterUiReady from tab layout after first screen is visible. */
+export const initializeAds = bootstrapAdsAfterUiReady;
+
+const disposeInterstitialAd = () => {
+  if (!interstitialAd) return;
+  interstitialAd.removeAllListeners();
+  interstitialAd = null;
+  isInterstitialLoaded = false;
+  globalAdStatus.interstitialLoaded = false;
 };
 
 const loadInterstitialAd = (requestNonPersonalizedAdsOnly: boolean) => {
-  if (interstitialAd) {
-    // @ts-ignore - destroy exists at runtime but types are outdated
-    interstitialAd.destroy();
-  }
+  disposeInterstitialAd();
 
   interstitialAd = InterstitialAd.createForAdRequest(INTERSTITIAL_AD_UNIT_ID, {
     requestNonPersonalizedAdsOnly,
@@ -297,10 +331,8 @@ export async function onStartNewFastFromFastingScreen(): Promise<void> {
 export const setAdsRemoved = async (removed: boolean): Promise<void> => {
   try {
     await AsyncStorage.setItem(ADS_REMOVED_KEY, removed ? 'true' : 'false');
-    if (removed && interstitialAd) {
-      // @ts-ignore
-      interstitialAd.destroy();
-      interstitialAd = null;
+    if (removed) {
+      disposeInterstitialAd();
     }
   } catch (error) {
     console.error('[Ads] Error setting ads removed:', error);
@@ -399,19 +431,19 @@ export const BannerAdComponent: React.FC<BannerAdComponentProps> = ({ visible = 
 const styles = StyleSheet.create({
   bannerWrapper: {
     width: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignSelf: 'stretch',
+    overflow: 'hidden',
   },
   bannerContainer: {
     width: '100%',
     minHeight: 50,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'transparent',
+    alignSelf: 'stretch',
+    overflow: 'hidden',
   },
   placeholder: {
     width: '100%',
     height: 50,
+    alignSelf: 'stretch',
   },
   debugOverlay: {
     position: 'absolute',

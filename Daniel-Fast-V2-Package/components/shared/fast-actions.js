@@ -1,0 +1,5 @@
+function details(){let f=db.active;if(!f)return;show(`<small>Session details</small><h2>${f.type} fast</h2><p>Start &nbsp; <b>${fmt(f.start)}</b><br>End &nbsp; <b>${fmt(f.end)}</b></p><button class="wide" onclick="edit()">Edit schedule</button><button class="wide danger" onclick="askDelete()">Delete Fast</button><button class="wide help" onclick="dismiss()">Done</button>`)}
+function askDelete(){show('<h2>Delete this fast?</h2><p>This removes the session and its reminder from the preview. It will disappear from Today and Calendar.</p><button autofocus class="wide" onclick="details()">Keep Fast</button><button class="wide danger" onclick="removeFast()">Delete Fast</button>')}
+function removeFast(){db.active=null;editing=false;draft=null;apply('Fast deleted.')}
+function finish(){if(!db.active||db.active.start>Date.now())return;db.history.unshift({...db.active,goal:db.active.end-db.active.start,end:Date.now()});db.active=null;editing=false;draft=null;persist();render();$('#feedback').textContent='Session saved to History.'}
+function edit(){let f=db.active;draft={type:f.type,start:local(f.start),hours:(f.end-f.start)/H};editing=true;dismiss();go('Calculator')}

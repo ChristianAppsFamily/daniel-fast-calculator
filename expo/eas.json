@@ -11,6 +11,9 @@
       "distribution": "internal"
     },
     "production": {
+      "env": {
+        "EXPO_PUBLIC_ADMOB_USE_PRODUCTION_UNITS": "1"
+      },
       "ios": {
         "enterpriseProvisioning": "adhoc"
       }

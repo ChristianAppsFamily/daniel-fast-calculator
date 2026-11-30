@@ -1,0 +1,162 @@
+import type { FastingRecord, SessionPhase } from '@/types/fasting';
+
+export const MINUTE_MS = 60 * 1000;
+export const HOUR_MS = 60 * MINUTE_MS;
+
+export function startMs(record: FastingRecord): number {
+  return Date.parse(record.startTime);
+}
+
+export function plannedEndMs(record: FastingRecord): number {
+  return Date.parse(record.endTime);
+}
+
+/** Open session means saved status is still `active`. */
+export function isOpenSession(record: FastingRecord): boolean {
+  return record.status === 'active';
+}
+
+export function getSessionPhase(record: FastingRecord, nowMs: number): SessionPhase {
+  if (nowMs < startMs(record)) return 'scheduled';
+  if (nowMs < plannedEndMs(record)) return 'active';
+  return 'goalReached';
+}
+
+/** Instant the countdown is aiming at: the start while scheduled, otherwise the planned end. */
+export function getCountdownTargetMs(record: FastingRecord, nowMs: number): number {
+  return getSessionPhase(record, nowMs) === 'scheduled' ? startMs(record) : plannedEndMs(record);
+}
+
+/**
+ * Seconds shown on the timer. While running this never exceeds the planned duration,
+ * and it stays at zero once the goal is reached until the session is saved.
+ */
+export function getCountdownSeconds(record: FastingRecord, nowMs: number): number {
+  const phase = getSessionPhase(record, nowMs);
+  const target = getCountdownTargetMs(record, nowMs);
+  let remaining = Math.max(0, Math.ceil((target - nowMs) / 1000));
+  if (phase === 'active') {
+    const planned = Math.max(0, Math.round((plannedEndMs(record) - startMs(record)) / 1000));
+    remaining = Math.min(remaining, planned);
+  }
+  return remaining;
+}
+
+/** 0 to 100, elapsed share of the planned duration. */
+export function getElapsedPercent(record: FastingRecord, nowMs: number): number {
+  const total = plannedEndMs(record) - startMs(record);
+  if (total <= 0) return 0;
+  const pct = ((nowMs - startMs(record)) / total) * 100;
+  return Math.min(100, Math.max(0, pct));
+}
+
+/** Instant a saved session is considered over; planned end for everything else. */
+export function getEffectiveEndMs(record: FastingRecord): number {
+  if (record.status === 'completed' && record.actualEndTime) {
+    const actual = Date.parse(record.actualEndTime);
+    if (!Number.isNaN(actual)) return actual;
+  }
+  return plannedEndMs(record);
+}
+
+/** Whole minutes actually fasted for a saved session; planned minutes for legacy records. */
+export function getActualMinutes(record: FastingRecord): number {
+  if (record.status === 'completed' && record.actualEndTime) {
+    const minutes = Math.round((getEffectiveEndMs(record) - startMs(record)) / MINUTE_MS);
+    return Math.max(0, minutes);
+  }
+  return record.durationMinutes;
+}
+
+export function formatClock(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(s / 3600);
+  const minutes = Math.floor((s % 3600) / 60);
+  const seconds = s % 60;
+  return [hours, minutes, seconds].map((n) => String(n).padStart(2, '0')).join(':');
+}
+
+/** Spoken form for VoiceOver, e.g. "10 hours 3 minutes". */
+export function formatClockSpoken(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(s / 3600);
+  const minutes = Math.floor((s % 3600) / 60);
+  const parts: string[] = [];
+  if (hours > 0) parts.push(`${hours} ${hours === 1 ? 'hour' : 'hours'}`);
+  parts.push(`${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`);
+  return parts.join(' ');
+}
+
+export function formatMinutes(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
+}
+
+/** Local calendar day key, `YYYY-MM-DD`. */
+export function localDateKey(ms: number): string {
+  const d = new Date(ms);
+  return [
+    d.getFullYear(),
+    String(d.getMonth() + 1).padStart(2, '0'),
+    String(d.getDate()).padStart(2, '0'),
+  ].join('-');
+}
+
+export function parseDateKey(key: string): Date {
+  const [y, m, d] = key.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+/**
+ * Every local day the interval touches, including overnight and month boundaries.
+ * The end instant is exclusive, so an interval ending at exactly midnight does not mark the next day.
+ */
+export function getOverlappedLocalDateKeys(fromMs: number, toMs: number): string[] {
+  if (Number.isNaN(fromMs) || Number.isNaN(toMs)) return [];
+  const lastInstant = Math.max(fromMs, toMs - 1);
+  const first = new Date(fromMs);
+  const cursor = new Date(first.getFullYear(), first.getMonth(), first.getDate());
+  const last = new Date(lastInstant);
+  const lastDay = new Date(last.getFullYear(), last.getMonth(), last.getDate()).getTime();
+  const keys: string[] = [];
+  while (cursor.getTime() <= lastDay && keys.length < 400) {
+    keys.push(localDateKey(cursor.getTime()));
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return keys;
+}
+
+/** Local calendar days between two `YYYY-MM-DD` keys, immune to DST shifts. */
+export function daysBetweenKeys(fromKey: string, toKey: string): number {
+  const a = parseDateKey(fromKey);
+  const b = parseDateKey(toKey);
+  const utcA = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate());
+  const utcB = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate());
+  return Math.round((utcB - utcA) / 86400000);
+}
+
+/** Display labels for a record's categories, with the `Other: ` prefix removed. */
+export function getCategoryLabels(record: FastingRecord): string[] {
+  if (record.fastingFrom && record.fastingFrom.length > 0) {
+    return record.fastingFrom.map((t) => (t.startsWith('Other: ') ? t.replace(/^Other:\s*/, '') : t));
+  }
+  if (record.fastingType === 'Other' && record.customFastingType) {
+    return [record.customFastingType];
+  }
+  return [record.fastingType ?? 'Food'];
+}
+
+export function isValidRecord(value: unknown): value is FastingRecord {
+  if (!value || typeof value !== 'object') return false;
+  const r = value as Partial<FastingRecord>;
+  return (
+    typeof r.id === 'string' &&
+    typeof r.startTime === 'string' &&
+    typeof r.endTime === 'string' &&
+    !Number.isNaN(Date.parse(r.startTime)) &&
+    !Number.isNaN(Date.parse(r.endTime))
+  );
+}

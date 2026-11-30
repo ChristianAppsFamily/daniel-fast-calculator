@@ -1,181 +1,429 @@
 import createContextHook from '@nkzw/create-context-hook';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AppState } from 'react-native';
-import * as Notifications from 'expo-notifications';
 import { consumePendingWatchCancelFastId } from 'watch-fast-sync';
-import { FastingRecord, AppSettings, DEFAULT_SETTINGS } from '@/types/fasting';
+import {
+  FastingRecord,
+  AppSettings,
+  CalculatorDraft,
+  DEFAULT_SETTINGS,
+} from '@/types/fasting';
 import { syncActiveFastToNativeWatch } from '@/lib/watchNativeSync';
+import {
+  cancelFastReminder,
+  reconcileReminders,
+  scheduleFastReminder,
+  ReminderOutcome,
+} from '@/utils/fastReminders';
+import {
+  MINUTE_MS,
+  getEffectiveEndMs,
+  getSessionPhase,
+  isOpenSession,
+  isValidRecord,
+  plannedEndMs,
+  startMs,
+} from '@/utils/fastSession';
 
 const HISTORY_KEY = 'fasting_history';
 const SETTINGS_KEY = 'fasting_settings';
+const V2_MIGRATION_KEY = 'fasting_v2_migrated';
+const RECONCILE_DELAY_MS = 2500;
+
+export interface SessionInput {
+  startTime: Date;
+  durationMinutes: number;
+  fastingFrom: string[];
+  customFastingTypes?: string[];
+  reminderPreference: boolean;
+}
+
+export type CreateSessionResult =
+  | { ok: true; record: FastingRecord; reminder: ReminderOutcome | null }
+  | { ok: false; reason: 'open_session_exists' | 'invalid' };
+
+export type UpdateSessionResult =
+  | { ok: true; record: FastingRecord; reminder: ReminderOutcome | null }
+  | { ok: false; reason: 'not_found' | 'invalid' };
+
+function newSessionId(): string {
+  return `${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
+}
+
+async function readJson(key: string): Promise<unknown> {
+  try {
+    const stored = await AsyncStorage.getItem(key);
+    if (!stored || stored === 'undefined' || stored === 'null') return null;
+    const trimmed = stored.trim();
+    if (!trimmed.startsWith('[') && !trimmed.startsWith('{')) {
+      await AsyncStorage.removeItem(key);
+      return null;
+    }
+    return JSON.parse(stored);
+  } catch {
+    console.warn('Error loading', key, 'clearing corrupted data');
+    try {
+      await AsyncStorage.removeItem(key);
+    } catch {
+      // Ignore cleanup errors
+    }
+    return null;
+  }
+}
+
+/**
+ * V1 let an expired `active` record sit around as history. V2 treats `active` as an open
+ * session that waits for End & Save, so stale V1 records become saved sessions once.
+ */
+function migrateFromV1(records: FastingRecord[], nowMs: number): FastingRecord[] {
+  return records.map((record) => {
+    const base: FastingRecord = {
+      ...record,
+      fastingFrom: record.fastingFrom?.length ? record.fastingFrom : ['Food'],
+    };
+    if (base.status === 'active' && plannedEndMs(base) <= nowMs) {
+      return {
+        ...base,
+        status: 'completed',
+        actualEndTime: base.endTime,
+        reminderSet: false,
+        reminderId: undefined,
+      };
+    }
+    return base;
+  });
+}
+
+/** Never keep more than one open session; the most recently created wins. */
+function enforceSingleOpenSession(records: FastingRecord[]): FastingRecord[] {
+  const open = records.filter(isOpenSession);
+  if (open.length <= 1) return records;
+  const keep = open.reduce((a, b) => (Date.parse(b.createdAt) > Date.parse(a.createdAt) ? b : a));
+  return records.map((record) =>
+    isOpenSession(record) && record.id !== keep.id
+      ? { ...record, status: 'completed', actualEndTime: record.endTime, reminderSet: false }
+      : record,
+  );
+}
 
 export const [FastingProvider, useFasting] = createContextHook(() => {
-  const queryClient = useQueryClient();
   const [history, setHistory] = useState<FastingRecord[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [isLoading, setIsLoading] = useState(true);
+  const [foregroundTick, setForegroundTick] = useState(0);
+  const [calculatorDraft, setCalculatorDraftState] = useState<CalculatorDraft | null>(null);
 
-  const historyQuery = useQuery({
-    queryKey: ['fastingHistory'],
-    queryFn: async (): Promise<FastingRecord[]> => {
-      try {
-        const stored = await AsyncStorage.getItem(HISTORY_KEY);
-        if (!stored || stored === 'undefined' || stored === 'null') {
-          return [];
-        }
-        
-        // Validate that stored data looks like JSON before parsing
-        const trimmed = stored.trim();
-        if (!trimmed.startsWith('[') && !trimmed.startsWith('{')) {
-          console.warn('History data is not valid JSON, clearing...');
-          await AsyncStorage.removeItem(HISTORY_KEY);
-          return [];
-        }
-        
-        const parsed = JSON.parse(stored);
-        if (!Array.isArray(parsed)) {
-          console.warn('History data is not an array, clearing...');
-          await AsyncStorage.removeItem(HISTORY_KEY);
-          return [];
-        }
-        return parsed;
-      } catch {
-        console.warn('Error loading history, clearing corrupted data');
-        try {
-          await AsyncStorage.removeItem(HISTORY_KEY);
-        } catch {
-          // Ignore cleanup errors
-        }
-        return [];
-      }
+  // The ref is the source of truth for commits so rapid taps see the latest state synchronously.
+  const historyRef = useRef<FastingRecord[]>([]);
+  const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
+  const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const draftNonceRef = useRef(0);
+
+  const commitHistory = useCallback((next: FastingRecord[]) => {
+    historyRef.current = next;
+    setHistory(next);
+    writeQueueRef.current = writeQueueRef.current
+      .then(() => AsyncStorage.setItem(HISTORY_KEY, JSON.stringify(next)))
+      .catch((error) => console.error('Error saving history', error));
+  }, []);
+
+  const patchRecord = useCallback(
+    (id: string, patch: Partial<FastingRecord>): FastingRecord | null => {
+      let updated: FastingRecord | null = null;
+      const next = historyRef.current.map((record) => {
+        if (record.id !== id) return record;
+        updated = { ...record, ...patch };
+        return updated;
+      });
+      if (updated) commitHistory(next);
+      return updated;
     },
-  });
+    [commitHistory],
+  );
 
-  const settingsQuery = useQuery({
-    queryKey: ['fastingSettings'],
-    queryFn: async (): Promise<AppSettings> => {
-      try {
-        const stored = await AsyncStorage.getItem(SETTINGS_KEY);
-        if (!stored || stored === 'undefined' || stored === 'null') {
-          return DEFAULT_SETTINGS;
-        }
-        
-        // Validate that stored data looks like JSON before parsing
-        const trimmed = stored.trim();
-        if (!trimmed.startsWith('{')) {
-          console.warn('Settings data is not valid JSON, clearing...');
-          await AsyncStorage.removeItem(SETTINGS_KEY);
-          return DEFAULT_SETTINGS;
-        }
-        
-        const parsed = JSON.parse(stored);
-        if (typeof parsed !== 'object' || parsed === null) {
-          console.warn('Settings data is invalid, clearing...');
-          await AsyncStorage.removeItem(SETTINGS_KEY);
-          return DEFAULT_SETTINGS;
-        }
-        return { ...DEFAULT_SETTINGS, ...parsed };
-      } catch {
-        console.warn('Error loading settings, clearing corrupted data');
-        try {
-          await AsyncStorage.removeItem(SETTINGS_KEY);
-        } catch {
-          // Ignore cleanup errors
-        }
-        return DEFAULT_SETTINGS;
-      }
-    },
-  });
-
+  // Load stored data once, run the V1 -> V2 migration, then persist.
   useEffect(() => {
-    if (historyQuery.data) {
-      setHistory(historyQuery.data);
-    }
-  }, [historyQuery.data]);
+    let cancelled = false;
+    (async () => {
+      const [storedHistory, storedSettings, migrated] = await Promise.all([
+        readJson(HISTORY_KEY),
+        readJson(SETTINGS_KEY),
+        AsyncStorage.getItem(V2_MIGRATION_KEY).catch(() => null),
+      ]);
+      if (cancelled) return;
 
-  useEffect(() => {
-    if (settingsQuery.data) {
-      setSettings(settingsQuery.data);
-    }
-  }, [settingsQuery.data]);
+      let loaded: FastingRecord[] = Array.isArray(storedHistory)
+        ? (storedHistory.filter(isValidRecord) as FastingRecord[])
+        : [];
+      loaded = loaded.map((r) => ({ ...r, fastingFrom: r.fastingFrom?.length ? r.fastingFrom : ['Food'] }));
 
-  const { mutate: saveHistory } = useMutation({
-    mutationFn: async (newHistory: FastingRecord[]) => {
-      await AsyncStorage.setItem(HISTORY_KEY, JSON.stringify(newHistory));
-      return newHistory;
-    },
-    onSuccess: (data) => {
-      setHistory(data);
-      queryClient.invalidateQueries({ queryKey: ['fastingHistory'] });
-    },
-  });
+      if (!migrated) {
+        loaded = migrateFromV1(loaded, Date.now());
+      }
+      loaded = enforceSingleOpenSession(loaded);
 
-  const { mutate: saveSettings } = useMutation({
-    mutationFn: async (newSettings: AppSettings) => {
-      await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(newSettings));
-      return newSettings;
-    },
-    onSuccess: (data) => {
-      setSettings(data);
-      queryClient.invalidateQueries({ queryKey: ['fastingSettings'] });
-    },
-  });
+      historyRef.current = loaded;
+      setHistory(loaded);
+      if (!migrated) {
+        writeQueueRef.current = writeQueueRef.current
+          .then(() => AsyncStorage.setItem(HISTORY_KEY, JSON.stringify(loaded)))
+          .then(() => AsyncStorage.setItem(V2_MIGRATION_KEY, '1'))
+          .catch((error) => console.error('Error migrating history', error));
+      }
 
-  const activeFast = useMemo(() => {
-    const now = new Date();
-    return history.find(
-      (record) => record.status === 'active' && new Date(record.endTime) > now
-    ) || null;
-  }, [history]);
-
-  const pastFasts = useMemo(() => {
-    const now = new Date();
-    return history.filter(
-      (record) => 
-        record.status === 'completed' || 
-        record.status === 'cancelled' ||
-        (record.status === 'active' && new Date(record.endTime) <= now)
-    );
-  }, [history]);
-
-  const addFastingRecord = useCallback((record: Omit<FastingRecord, 'id' | 'createdAt'>) => {
-    const newRecord: FastingRecord = {
-      ...record,
-      fastingFrom: record.fastingFrom || ['Food'],
-      id: Date.now().toString(),
-      createdAt: new Date().toISOString(),
+      if (storedSettings && typeof storedSettings === 'object' && !Array.isArray(storedSettings)) {
+        const merged = { ...DEFAULT_SETTINGS, ...(storedSettings as Partial<AppSettings>) };
+        settingsRef.current = merged;
+        setSettings(merged);
+      }
+      setIsLoading(false);
+    })();
+    return () => {
+      cancelled = true;
     };
-    const newHistory = [newRecord, ...history];
-    saveHistory(newHistory);
-    console.log('Added fasting record:', newRecord);
-    return newRecord;
-  }, [history, saveHistory]);
+  }, []);
 
-  const updateFastingRecord = useCallback((id: string, updates: Partial<FastingRecord>) => {
-    const newHistory = history.map((record) =>
-      record.id === id ? { ...record, ...updates } : record
-    );
-    saveHistory(newHistory);
-    console.log('Updated fasting record:', id, updates);
-  }, [history, saveHistory]);
+  // Re-derive time-based state and reconcile reminders every time the app returns to the foreground.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setForegroundTick((t) => t + 1);
+    });
+    return () => sub.remove();
+  }, []);
 
-  const cancelFast = useCallback(async (id: string) => {
-    const record = history.find((r) => r.id === id);
-    if (record?.reminderId) {
-      try {
-        await Notifications.cancelScheduledNotificationAsync(record.reminderId);
-        console.log('Cancelled reminder:', record.reminderId);
-      } catch (error) {
-        console.error('Error cancelling notification:', error);
+  useEffect(() => {
+    if (isLoading) return;
+    const timer = setTimeout(() => {
+      void reconcileReminders(historyRef.current);
+    }, RECONCILE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [isLoading, foregroundTick]);
+
+  const openFast = useMemo(() => history.find(isOpenSession) ?? null, [history]);
+
+  /** Open session that is scheduled or still running (what the watch mirrors). */
+  const activeFast = useMemo(() => {
+    if (!openFast) return null;
+    return getSessionPhase(openFast, Date.now()) === 'goalReached' ? null : openFast;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openFast, foregroundTick]);
+
+  const pastFasts = useMemo(
+    () =>
+      history
+        .filter((record) => !isOpenSession(record))
+        .sort((a, b) => getEffectiveEndMs(b) - getEffectiveEndMs(a)),
+    [history],
+  );
+
+  const createSession = useCallback(
+    async (input: SessionInput): Promise<CreateSessionResult> => {
+      if (historyRef.current.some(isOpenSession)) {
+        return { ok: false, reason: 'open_session_exists' };
       }
-    }
-    updateFastingRecord(id, { status: 'cancelled', reminderSet: false, reminderId: undefined });
-  }, [history, updateFastingRecord]);
+      const startTimeMs = input.startTime.getTime();
+      if (
+        Number.isNaN(startTimeMs) ||
+        !Number.isFinite(input.durationMinutes) ||
+        input.durationMinutes <= 0
+      ) {
+        return { ok: false, reason: 'invalid' };
+      }
 
-  /** Mirror active fast to App Group + Apple Watch whenever local history-derived active fast changes. */
+      const record: FastingRecord = {
+        id: newSessionId(),
+        startTime: new Date(startTimeMs).toISOString(),
+        durationMinutes: input.durationMinutes,
+        endTime: new Date(startTimeMs + input.durationMinutes * MINUTE_MS).toISOString(),
+        fastingFrom: input.fastingFrom.length ? input.fastingFrom : ['Food'],
+        customFastingTypes: input.customFastingTypes,
+        createdAt: new Date().toISOString(),
+        status: 'active',
+        reminderSet: false,
+        reminderPreference: input.reminderPreference,
+      };
+      commitHistory([record, ...historyRef.current]);
+
+      let reminder: ReminderOutcome | null = null;
+      let saved = record;
+      if (input.reminderPreference) {
+        reminder = await scheduleFastReminder(record, settingsRef.current.reminderSoundEnabled);
+        if (reminder.status === 'scheduled') {
+          saved =
+            patchRecord(record.id, { reminderSet: true, reminderId: reminder.reminderId }) ?? record;
+        }
+      }
+      return { ok: true, record: saved, reminder };
+    },
+    [commitHistory, patchRecord],
+  );
+
+  const updateSession = useCallback(
+    async (id: string, input: SessionInput): Promise<UpdateSessionResult> => {
+      const existing = historyRef.current.find((r) => r.id === id);
+      if (!existing || !isOpenSession(existing)) return { ok: false, reason: 'not_found' };
+
+      const startTimeMs = input.startTime.getTime();
+      if (
+        Number.isNaN(startTimeMs) ||
+        !Number.isFinite(input.durationMinutes) ||
+        input.durationMinutes <= 0
+      ) {
+        return { ok: false, reason: 'invalid' };
+      }
+
+      const updated = patchRecord(id, {
+        startTime: new Date(startTimeMs).toISOString(),
+        durationMinutes: input.durationMinutes,
+        endTime: new Date(startTimeMs + input.durationMinutes * MINUTE_MS).toISOString(),
+        fastingFrom: input.fastingFrom.length ? input.fastingFrom : ['Food'],
+        customFastingTypes: input.customFastingTypes,
+        reminderPreference: input.reminderPreference,
+      });
+      if (!updated) return { ok: false, reason: 'not_found' };
+
+      let reminder: ReminderOutcome | null = null;
+      let saved = updated;
+      if (input.reminderPreference) {
+        reminder = await scheduleFastReminder(updated, settingsRef.current.reminderSoundEnabled);
+        if (reminder.status === 'scheduled') {
+          saved = patchRecord(id, { reminderSet: true, reminderId: reminder.reminderId }) ?? updated;
+        } else {
+          saved = patchRecord(id, { reminderSet: false }) ?? updated;
+          await cancelFastReminder(updated);
+        }
+      } else {
+        await cancelFastReminder(updated);
+        saved = patchRecord(id, { reminderSet: false, reminderId: undefined }) ?? updated;
+      }
+      return { ok: true, record: saved, reminder };
+    },
+    [patchRecord],
+  );
+
+  /** Toggles the goal reminder on an open session without touching its time or categories. */
+  const setSessionReminder = useCallback(
+    async (id: string, enabled: boolean): Promise<ReminderOutcome | null> => {
+      const existing = historyRef.current.find((r) => r.id === id);
+      if (!existing || !isOpenSession(existing)) return null;
+
+      if (!enabled) {
+        patchRecord(id, { reminderPreference: false, reminderSet: false, reminderId: undefined });
+        await cancelFastReminder(existing);
+        return null;
+      }
+      patchRecord(id, { reminderPreference: true });
+      const outcome = await scheduleFastReminder(existing, settingsRef.current.reminderSoundEnabled);
+      if (outcome.status === 'scheduled') {
+        patchRecord(id, { reminderSet: true, reminderId: outcome.reminderId });
+      } else {
+        patchRecord(id, { reminderSet: false });
+      }
+      return outcome;
+    },
+    [patchRecord],
+  );
+
+  /**
+   * Saves the session with the time actually fasted (capped at the goal).
+   * Idempotent: only the first call on an open session changes anything.
+   */
+  const endAndSaveFast = useCallback(
+    async (id: string): Promise<FastingRecord | null> => {
+      const existing = historyRef.current.find((r) => r.id === id);
+      if (!existing || !isOpenSession(existing)) return null;
+
+      const now = Date.now();
+      if (now < startMs(existing)) return null;
+
+      const actualEnd = Math.min(now, plannedEndMs(existing));
+      const saved = patchRecord(id, {
+        status: 'completed',
+        actualEndTime: new Date(actualEnd).toISOString(),
+        reminderSet: false,
+        reminderId: undefined,
+      });
+      await cancelFastReminder(existing);
+      return saved;
+    },
+    [patchRecord],
+  );
+
+  /** Hard delete. Removes the record first, then cancels its pending and delivered reminder. */
+  const deleteFast = useCallback(
+    async (id: string): Promise<void> => {
+      const existing = historyRef.current.find((r) => r.id === id);
+      if (!existing) return;
+      commitHistory(historyRef.current.filter((r) => r.id !== id));
+      await cancelFastReminder(existing);
+    },
+    [commitHistory],
+  );
+
+  /** Removes saved sessions only; an open session is never discarded by clearing history. */
+  const clearHistory = useCallback(async (): Promise<void> => {
+    const removed = historyRef.current.filter((r) => !isOpenSession(r));
+    commitHistory(historyRef.current.filter(isOpenSession));
+    await Promise.all(removed.map((r) => cancelFastReminder(r)));
+  }, [commitHistory]);
+
+  const updateSettings = useCallback((updates: Partial<AppSettings>) => {
+    const next = { ...settingsRef.current, ...updates };
+    settingsRef.current = next;
+    setSettings(next);
+    AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(next)).catch((error) =>
+      console.error('Error saving settings', error),
+    );
+  }, []);
+
+  const openCalculatorDraft = useCallback(
+    (draft: Omit<CalculatorDraft, 'nonce'>) => {
+      draftNonceRef.current += 1;
+      setCalculatorDraftState({ ...draft, nonce: draftNonceRef.current });
+    },
+    [],
+  );
+
+  const clearCalculatorDraft = useCallback(() => setCalculatorDraftState(null), []);
+
+  /** Editing an open session loads its values into the Calculator; nothing is saved until the user commits. */
+  const beginEditingFast = useCallback(
+    (id: string) => {
+      const record = historyRef.current.find((r) => r.id === id);
+      if (!record || !isOpenSession(record)) return;
+      openCalculatorDraft({
+        mode: 'edit',
+        sessionId: record.id,
+        fastingFrom: record.fastingFrom,
+        startTime: record.startTime,
+        durationMinutes: record.durationMinutes,
+        reminderPreference: record.reminderPreference ?? record.reminderSet,
+      });
+    },
+    [openCalculatorDraft],
+  );
+
+  /** Repeat copies categories and planned duration into an unsaved draft that starts now. */
+  const beginRepeatingFast = useCallback(
+    (id: string) => {
+      const record = historyRef.current.find((r) => r.id === id);
+      if (!record) return;
+      openCalculatorDraft({
+        mode: 'new',
+        fastingFrom: record.fastingFrom,
+        startTime: new Date().toISOString(),
+        durationMinutes: record.durationMinutes,
+        reminderPreference: record.reminderPreference ?? true,
+      });
+    },
+    [openCalculatorDraft],
+  );
+
+  /** Mirror the running fast to App Group + Apple Watch whenever it changes. */
   useEffect(() => {
     void syncActiveFastToNativeWatch(activeFast);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     activeFast?.id,
     activeFast?.startTime,
@@ -188,73 +436,47 @@ export const [FastingProvider, useFasting] = createContextHook(() => {
 
   /**
    * Polls a pending cancel token written by the watch companion (shared defaults).
-   * When it matches the current active fast id, cancels that fast on the phone.
+   * When it matches the open session, End & Save runs on the phone.
    */
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
-
-    const tick = async () => {
+    const check = async () => {
       const pending = await consumePendingWatchCancelFastId();
-      if (!pending || !activeFast || pending !== activeFast.id) return;
-      await cancelFast(pending);
+      if (!pending) return;
+      await endAndSaveFast(pending);
     };
 
-    interval = setInterval(() => {
-      void tick();
+    const interval = setInterval(() => {
+      void check();
     }, 800);
-
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') void tick();
+      if (s === 'active') void check();
     });
-
-    void tick();
+    void check();
 
     return () => {
-      if (interval) clearInterval(interval);
+      clearInterval(interval);
       sub.remove();
     };
-  }, [activeFast?.id, activeFast, cancelFast]);
-
-  const setReminderForFast = useCallback((id: string, reminderId: string) => {
-    updateFastingRecord(id, { reminderSet: true, reminderId });
-  }, [updateFastingRecord]);
-
-  const cancelReminderForFast = useCallback(async (id: string) => {
-    const record = history.find((r) => r.id === id);
-    if (record?.reminderId) {
-      try {
-        await Notifications.cancelScheduledNotificationAsync(record.reminderId);
-        console.log('Cancelled reminder:', record.reminderId);
-      } catch (error) {
-        console.error('Error cancelling notification:', error);
-      }
-    }
-    updateFastingRecord(id, { reminderSet: false, reminderId: undefined });
-  }, [history, updateFastingRecord]);
-
-  const clearHistory = useCallback(() => {
-    saveHistory([]);
-    console.log('Cleared fasting history');
-  }, [saveHistory]);
-
-  const updateSettings = useCallback((updates: Partial<AppSettings>) => {
-    const newSettings = { ...settings, ...updates };
-    saveSettings(newSettings);
-    console.log('Updated settings:', newSettings);
-  }, [settings, saveSettings]);
+  }, [endAndSaveFast]);
 
   return {
     history,
     settings,
+    openFast,
     activeFast,
     pastFasts,
-    addFastingRecord,
-    updateFastingRecord,
-    cancelFast,
-    setReminderForFast,
-    cancelReminderForFast,
+    foregroundTick,
+    calculatorDraft,
+    createSession,
+    updateSession,
+    setSessionReminder,
+    endAndSaveFast,
+    deleteFast,
     clearHistory,
     updateSettings,
-    isLoading: historyQuery.isLoading || settingsQuery.isLoading,
+    beginEditingFast,
+    beginRepeatingFast,
+    clearCalculatorDraft,
+    isLoading,
   };
 });
