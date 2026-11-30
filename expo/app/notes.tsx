@@ -21,10 +21,9 @@ export default function NotesScreen() {
         ListEmptyComponent={
           isLoaded ? (
             <View style={styles.emptyCard}>
-              <Text style={styles.emptyTitle}>No check-in notes yet</Text>
+              <Text style={styles.emptyTitle}>No fasting notes yet</Text>
               <Text style={styles.emptyText}>
-                Add a daily check-in from the plan card on Today, or tap a day on the Calendar. Notes stay on this
-                device.
+                Add a daily note from the Daily Fasting Notes card on Today. Notes stay on this device.
               </Text>
             </View>
           ) : null
@@ -42,7 +41,7 @@ export default function NotesScreen() {
             <Pressable
               onPress={() => setEditKey(item.dateKey)}
               accessibilityRole="button"
-              accessibilityLabel={`Check-in note for ${label}. Tap to edit.`}
+              accessibilityLabel={`Fasting note for ${label}. Tap to edit.`}
               style={({ pressed }) => [styles.item, { opacity: pressed ? 0.8 : 1 }]}
             >
               <View style={styles.itemHeader}>

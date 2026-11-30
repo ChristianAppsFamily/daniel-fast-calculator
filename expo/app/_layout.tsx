@@ -5,6 +5,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { FastingProvider } from '@/contexts/FastingContext';
 import { GuidedPlanProvider } from '@/contexts/GuidedPlanContext';
+import { RemindersProvider } from '@/contexts/RemindersContext';
 import { ThemeProvider, useTheme } from '@/contexts/ThemeContext';
 import { PurchaseProvider } from '@/contexts/PurchaseContext';
 import { configureNotificationHandler } from '@/utils/notificationsSetup';
@@ -33,9 +34,16 @@ function RootLayoutNav() {
         }}
       />
       <Stack.Screen
+        name="reminders"
+        options={{
+          title: 'Reminders',
+          headerTitleStyle: { color: colors.text },
+        }}
+      />
+      <Stack.Screen
         name="notes"
         options={{
-          title: 'Check-in Notes',
+          title: 'Daily Fasting Notes',
           headerTitleStyle: { color: colors.text },
         }}
       />
@@ -55,9 +63,11 @@ export default function RootLayout() {
         <PurchaseProvider>
           <FastingProvider>
             <GuidedPlanProvider>
-              <GestureHandlerRootView style={{ flex: 1 }}>
-                <RootLayoutNav />
-              </GestureHandlerRootView>
+              <RemindersProvider>
+                <GestureHandlerRootView style={{ flex: 1 }}>
+                  <RootLayoutNav />
+                </GestureHandlerRootView>
+              </RemindersProvider>
             </GuidedPlanProvider>
           </FastingProvider>
         </PurchaseProvider>

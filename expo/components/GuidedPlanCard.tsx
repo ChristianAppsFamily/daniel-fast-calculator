@@ -74,18 +74,21 @@ export default function GuidedPlanCard({ nowMs }: Props) {
     ]);
   };
 
-  let title = `${lengthDays}-day plan`;
-  let subtitle = 'Track a day-by-day plan with a private note each day.';
+  // Notes belong to the whole fasting period, so the copy never names a single fast.
+  let heading = 'Daily Fasting Notes';
+  let line = `${lengthDays}-day plan`;
+  let subtitle = 'Start your plan to add a note each day about your fast.';
   let actionLabel = 'Begin plan';
   let onAction: () => void = start;
 
   if (started && !finished) {
-    title = `Day ${dayShown} of ${lengthDays}`;
-    subtitle = todayNote ? 'Today\u2019s check-in is saved.' : 'Add a note about how today is going.';
-    actionLabel = todayNote ? 'Edit check-in' : 'Daily check-in';
+    line = `Day ${dayShown} of ${lengthDays}`;
+    subtitle = todayNote ? "Today's note is saved." : 'Add a note about how your fast is going today.';
+    actionLabel = todayNote ? "Edit today's note" : "Add today's note";
     onAction = () => setNoteDateKey(todayKey);
   } else if (finished) {
-    title = `${lengthDays} days complete`;
+    heading = `${lengthDays} days complete`;
+    line = '';
     subtitle = 'You finished the plan. Start again whenever you are ready.';
     actionLabel = 'Restart plan';
     onAction = confirmRestart;
@@ -94,8 +97,9 @@ export default function GuidedPlanCard({ nowMs }: Props) {
   return (
     <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
       <Text style={[styles.title, { color: colors.text }]} accessibilityRole="header">
-        {title}
+        {heading}
       </Text>
+      {line ? <Text style={[styles.line, { color: colors.primary }]}>{line}</Text> : null}
       <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{subtitle}</Text>
 
       {started && (
@@ -185,11 +189,11 @@ export default function GuidedPlanCard({ nowMs }: Props) {
         <Pressable
           onPress={() => router.push('/notes')}
           accessibilityRole="button"
-          accessibilityLabel={`All check-in notes, ${noteCount} saved`}
+          accessibilityLabel={`All fasting notes, ${noteCount} saved`}
           style={styles.linkButton}
         >
           <Text style={[styles.linkText, { color: colors.note }]}>
-            All check-in notes{noteCount > 0 ? ` (${noteCount})` : ''}
+            All fasting notes{noteCount > 0 ? ` (${noteCount})` : ''}
           </Text>
         </Pressable>
       </View>
@@ -207,6 +211,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   title: { fontSize: 18, fontWeight: '700' },
+  line: { fontSize: 15, fontWeight: '700' },
   subtitle: { fontSize: 14, lineHeight: 20 },
   track: { height: 8, borderRadius: 4, overflow: 'hidden' },
   fill: { height: 8, borderRadius: 4 },

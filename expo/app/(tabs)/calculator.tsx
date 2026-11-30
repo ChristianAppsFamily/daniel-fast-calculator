@@ -23,12 +23,11 @@ import { useFasting, SessionInput } from '@/contexts/FastingContext';
 import { useTheme, ThemeColors } from '@/contexts/ThemeContext';
 import { layout } from '@/constants/layout';
 import { useNow } from '@/hooks/useNow';
-import DailyVerseCard from '@/components/DailyVerseCard';
 import FastConflictModal from '@/components/FastConflictModal';
 import DanielFastInfoModal from '@/components/DanielFastInfoModal';
 import { playStartSound } from '@/utils/sounds';
 import { formatDateTime } from '@/utils/formatDateTime';
-import { CategoryConflict, MINUTE_MS, formatMinutes } from '@/utils/fastSession';
+import { CategoryConflict, MINUTE_MS, formatFastName, formatMinutes } from '@/utils/fastSession';
 import { ReminderOutcome } from '@/utils/fastReminders';
 import { FAST_PRESETS, FASTING_TYPES, FastingType } from '@/types/fasting';
 import { DANIEL_FAST_LABEL, DAY_LENGTH_PRESETS } from '@/constants/danielFastInfo';
@@ -255,14 +254,34 @@ export default function CalculatorScreen() {
       return;
     }
 
-    const input: SessionInput = {
-      startTime: customStart ?? new Date(),
-      durationMinutes,
-      fastingFrom,
-      customFastingTypes: selectedTypes.includes('Other') ? customTypes : undefined,
-      reminderPreference,
-    };
-    void executeCommit(input, editingId, customStart === null);
+    // Nothing is saved until the user confirms. Cancel leaves the form exactly as it was.
+    const previewStart = customStart ?? new Date();
+    const previewEnd = new Date(previewStart.getTime() + durationMinutes * MINUTE_MS);
+    const startsLater = customStart !== null && customStart.getTime() > Date.now() + START_TOLERANCE_MS;
+    const action = editingId ? 'Save changes' : startsLater ? 'Schedule fast' : 'Start fast';
+    const summary = [
+      `${formatFastName(fastingFrom)} for ${formatMinutes(durationMinutes)}`,
+      startsLater ? `Starts ${formatDateTime(previewStart.getTime(), use24)}` : 'Starts now',
+      `Ends ${formatDateTime(previewEnd.getTime(), use24)}`,
+    ].join('\n');
+
+    Alert.alert(`${action}?`, summary, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: action,
+        onPress: () => {
+          // Resolve "now" at the moment of confirming, not when the popup opened.
+          const input: SessionInput = {
+            startTime: customStart ?? new Date(),
+            durationMinutes,
+            fastingFrom,
+            customFastingTypes: selectedTypes.includes('Other') ? customTypes : undefined,
+            reminderPreference,
+          };
+          void executeCommit(input, editingId, customStart === null);
+        },
+      },
+    ]);
   }, [
     durationMinutes,
     fastingFrom,
@@ -272,6 +291,7 @@ export default function CalculatorScreen() {
     reminderPreference,
     editingId,
     executeCommit,
+    use24,
   ]);
 
   const handleConflictResolved = useCallback(() => {
@@ -304,7 +324,6 @@ export default function CalculatorScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <DailyVerseCard nowMs={now} />
           {editingId && (
             <View style={styles.editBanner}>
               <Text style={styles.editBannerText}>Editing a fast in progress</Text>

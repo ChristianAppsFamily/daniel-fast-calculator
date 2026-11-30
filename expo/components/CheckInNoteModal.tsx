@@ -78,8 +78,11 @@ export default function CheckInNoteModal({ dateKey, onClose }: Props) {
           <View style={styles.header}>
             <View style={styles.headerText}>
               <Text style={[styles.title, { color: colors.text }]} accessibilityRole="header">
-                {insidePlan ? `Day ${dayNumber} of ${lengthDays} check-in` : 'Check-in note'}
+                Daily Fasting Notes
               </Text>
+              {insidePlan && (
+                <Text style={[styles.line, { color: colors.primary }]}>{`Day ${dayNumber} of ${lengthDays}`}</Text>
+              )}
               <Text style={[styles.date, { color: colors.textSecondary }]}>{dateLabel}</Text>
             </View>
             <Pressable
@@ -103,13 +106,13 @@ export default function CheckInNoteModal({ dateKey, onClose }: Props) {
                 value={draft}
                 onChangeText={setDraft}
                 multiline
-                placeholder="How is this day going? Add anything you want to remember."
+                placeholder="How is your fast going today? Add anything you want to remember."
                 placeholderTextColor={colors.textMuted}
                 style={[
                   styles.input,
                   { backgroundColor: colors.inputBackground, borderColor: colors.border, color: colors.text },
                 ]}
-                accessibilityLabel="Check-in note"
+                accessibilityLabel="Fasting note"
                 textAlignVertical="top"
               />
               <Text style={[styles.hint, { color: colors.textMuted }]}>Notes are stored only on this device.</Text>
@@ -153,6 +156,7 @@ const styles = StyleSheet.create({
   headerText: { flex: 1, gap: 2 },
   title: { fontSize: 20, fontWeight: '700' },
   date: { fontSize: 14 },
+  line: { fontSize: 15, fontWeight: '700' },
   closeButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   input: {
     minHeight: 140,

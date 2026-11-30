@@ -16,6 +16,8 @@ import { openAppStoreReviewPage } from '@/utils/appStoreReview';
 import { markUserRated } from '@/utils/appEngagement';
 import * as Haptics from 'expo-haptics';
 import { useFasting } from '@/contexts/FastingContext';
+import { useReminders } from '@/contexts/RemindersContext';
+import { router } from 'expo-router';
 import { useTheme, AppearanceMode } from '@/contexts/ThemeContext';
 import { usePurchase } from '@/contexts/PurchaseContext';
 import { PRIVACY_POLICY_URL } from '@/constants/legal';
@@ -88,6 +90,7 @@ function AppearanceOption({ icon, label, value, selected, onPress, colors }: App
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const { settings, updateSettings, isLoading } = useFasting();
+  const { enabledCount: enabledReminderCount } = useReminders();
   const { colors, appearanceMode, setAppearanceMode } = useTheme();
   const { hasPurchased, isLoading: isPurchaseLoading, product, purchaseRemoveAds, restorePurchases } = usePurchase();
   const [isPurchasing, setIsPurchasing] = useState(false);
@@ -125,32 +128,6 @@ export default function SettingsScreen() {
       const opened = await openAppStoreReviewPage();
       if (opened) {
         await markUserRated();
-      }
-    })();
-  }, []);
-
-  const handleEnableDailyRemindersPress = useCallback(() => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    void (async () => {
-      const Notifications = await import('expo-notifications');
-      const { status: existing } = await Notifications.getPermissionsAsync();
-      if (existing === 'granted') {
-        Alert.alert('Notifications enabled', 'Daily reminders are already allowed for this app.');
-        return;
-      }
-      if (existing === 'denied') {
-        Alert.alert(
-          'Notifications disabled',
-          'Enable notifications for Daniel Fast Calculator in Settings → Notifications.',
-        );
-        return;
-      }
-      const { status } = await Notifications.requestPermissionsAsync();
-      if (status !== 'granted') {
-        Alert.alert(
-          'Permission not granted',
-          'You can enable notifications later in Settings → Notifications.',
-        );
       }
     })();
   }, []);
@@ -258,17 +235,21 @@ export default function SettingsScreen() {
         <View style={styles.sectionCard}>
           <TouchableOpacity
             style={styles.linkRow}
-            onPress={handleEnableDailyRemindersPress}
+            onPress={() => router.push('/reminders')}
             activeOpacity={0.7}
-            testID="enable-daily-reminders-button"
+            accessibilityRole="button"
+            accessibilityLabel={`Reminders, ${enabledReminderCount} on`}
+            testID="open-reminders-button"
           >
             <View style={styles.linkRowIcon}>
               <Bell size={22} color={colors.primary} />
             </View>
             <View style={styles.linkRowContent}>
-              <Text style={styles.linkRowTitle}>Daily Reminders</Text>
+              <Text style={styles.linkRowTitle}>Reminders</Text>
               <Text style={styles.linkRowSubtitle}>
-                Turn on notifications for gentle daily encouragement
+                {enabledReminderCount > 0
+                  ? `${enabledReminderCount} on. Start a fast, pray, or check in.`
+                  : 'Add daily, weekday, or one-time reminders'}
               </Text>
             </View>
             <Text style={styles.linkRowArrow}>→</Text>
