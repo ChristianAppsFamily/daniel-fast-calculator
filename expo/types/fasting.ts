@@ -1,4 +1,4 @@
-export type FastingType = 'Food' | 'TV' | 'Sports' | 'Alcohol' | 'Other';
+export type FastingType = 'Daniel Fast' | 'Food' | 'TV' | 'Sports' | 'Alcohol' | 'Other';
 
 /**
  * `active` is the single open session (scheduled, running, or goal reached but not yet saved).
@@ -32,7 +32,7 @@ export interface FastingRecord {
   customFastingType?: string;
 }
 
-export const FASTING_TYPES: FastingType[] = ['Food', 'TV', 'Sports', 'Alcohol', 'Other'];
+export const FASTING_TYPES: FastingType[] = ['Daniel Fast', 'Food', 'TV', 'Sports', 'Alcohol', 'Other'];
 
 export interface AppSettings {
   use24HourFormat: boolean;

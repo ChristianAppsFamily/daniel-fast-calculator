@@ -18,16 +18,20 @@ import {
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
-import { Plus, X } from 'lucide-react-native';
+import { Info, Plus, X } from 'lucide-react-native';
 import { useFasting, SessionInput } from '@/contexts/FastingContext';
 import { useTheme, ThemeColors } from '@/contexts/ThemeContext';
 import { layout } from '@/constants/layout';
 import { useNow } from '@/hooks/useNow';
+import DailyVerseCard from '@/components/DailyVerseCard';
+import FastConflictModal from '@/components/FastConflictModal';
+import DanielFastInfoModal from '@/components/DanielFastInfoModal';
 import { playStartSound } from '@/utils/sounds';
 import { formatDateTime } from '@/utils/formatDateTime';
-import { MINUTE_MS, formatMinutes } from '@/utils/fastSession';
+import { CategoryConflict, MINUTE_MS, formatMinutes } from '@/utils/fastSession';
 import { ReminderOutcome } from '@/utils/fastReminders';
 import { FAST_PRESETS, FASTING_TYPES, FastingType } from '@/types/fasting';
+import { DANIEL_FAST_LABEL, DAY_LENGTH_PRESETS } from '@/constants/danielFastInfo';
 
 const INPUT_ACCESSORY_ID = 'durationInputAccessory';
 const MINUTE_PRESETS = [0, 15, 30, 45];
@@ -44,12 +48,11 @@ export default function CalculatorScreen() {
   const { colors } = useTheme();
   const {
     settings,
-    openFast,
+    openFasts,
     calculatorDraft,
     clearCalculatorDraft,
     createSession,
     updateSession,
-    beginEditingFast,
   } = useFasting();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const now = useNow(15000);
@@ -66,6 +69,9 @@ export default function CalculatorScreen() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [committing, setCommitting] = useState(false);
   const commitLock = useRef(false);
+  const [conflicts, setConflicts] = useState<CategoryConflict[] | null>(null);
+  const pendingRef = useRef<{ input: SessionInput; editId: string | null; startNow: boolean } | null>(null);
+  const [showDanielInfo, setShowDanielInfo] = useState(false);
 
   const [showPicker, setShowPicker] = useState(false);
   const [showAndroidTime, setShowAndroidTime] = useState(false);
@@ -92,17 +98,16 @@ export default function CalculatorScreen() {
 
   // If the session being edited was ended or deleted elsewhere, drop back to a new-fast form.
   useEffect(() => {
-    if (editingId && openFast?.id !== editingId) {
+    if (editingId && !openFasts.some((record) => record.id === editingId)) {
       setEditingId(null);
       setCustomStart(null);
     }
-  }, [editingId, openFast?.id]);
+  }, [editingId, openFasts]);
 
   const durationMinutes = (parseInt(hours, 10) || 0) * 60 + (parseInt(minutes, 10) || 0);
   const effectiveStart = customStart ?? new Date(now);
   const effectiveEnd = new Date(effectiveStart.getTime() + durationMinutes * MINUTE_MS);
   const startsInFuture = effectiveStart.getTime() > now + START_TOLERANCE_MS;
-  const blockedByOpenFast = !!openFast && !editingId;
 
   const fastingFrom = useMemo(
     () =>
@@ -185,7 +190,57 @@ export default function CalculatorScreen() {
     }
   }, []);
 
-  const handleCommit = useCallback(async () => {
+  /**
+   * Saves the fast. If another open fast uses one of the same categories, the conflict popup opens
+   * and this runs again automatically once the user has ended or deleted the conflicting fast.
+   */
+  const executeCommit = useCallback(
+    async (input: SessionInput, editId: string | null, startNow: boolean) => {
+      if (commitLock.current) return;
+      commitLock.current = true;
+      setCommitting(true);
+      try {
+        if (editId) {
+          const result = await updateSession(editId, input);
+          if (!result.ok) {
+            if (result.reason === 'category_conflict') {
+              pendingRef.current = { input, editId, startNow };
+              setConflicts(result.conflicts);
+              return;
+            }
+            Alert.alert('Could not save changes', 'This fast is no longer open.');
+            resetForm();
+            return;
+          }
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          reportReminder(result.reminder);
+        } else {
+          const result = await createSession(input);
+          if (!result.ok) {
+            if (result.reason === 'category_conflict') {
+              pendingRef.current = { input, editId, startNow };
+              setConflicts(result.conflicts);
+              return;
+            }
+            Alert.alert('Invalid fast', 'Please check the start time and duration.');
+            return;
+          }
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          playStartSound();
+          reportReminder(result.reminder);
+        }
+        pendingRef.current = null;
+        resetForm();
+        router.navigate('/');
+      } finally {
+        commitLock.current = false;
+        setCommitting(false);
+      }
+    },
+    [updateSession, createSession, reportReminder, resetForm],
+  );
+
+  const handleCommit = useCallback(() => {
     if (commitLock.current) return;
     if (durationMinutes <= 0) {
       Alert.alert('Invalid Duration', 'Please enter a valid fasting duration.');
@@ -200,47 +255,14 @@ export default function CalculatorScreen() {
       return;
     }
 
-    commitLock.current = true;
-    setCommitting(true);
-    try {
-      const input: SessionInput = {
-        startTime: customStart ?? new Date(),
-        durationMinutes,
-        fastingFrom,
-        customFastingTypes: selectedTypes.includes('Other') ? customTypes : undefined,
-        reminderPreference,
-      };
-
-      if (editingId) {
-        const result = await updateSession(editingId, input);
-        if (!result.ok) {
-          Alert.alert('Could not save changes', 'This fast is no longer open.');
-          resetForm();
-          return;
-        }
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        reportReminder(result.reminder);
-      } else {
-        const result = await createSession(input);
-        if (!result.ok) {
-          Alert.alert(
-            result.reason === 'open_session_exists' ? 'You already have a fast' : 'Invalid fast',
-            result.reason === 'open_session_exists'
-              ? 'Edit your current fast or End & Save it before starting another.'
-              : 'Please check the start time and duration.',
-          );
-          return;
-        }
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        playStartSound();
-        reportReminder(result.reminder);
-      }
-      resetForm();
-      router.navigate('/');
-    } finally {
-      commitLock.current = false;
-      setCommitting(false);
-    }
+    const input: SessionInput = {
+      startTime: customStart ?? new Date(),
+      durationMinutes,
+      fastingFrom,
+      customFastingTypes: selectedTypes.includes('Other') ? customTypes : undefined,
+      reminderPreference,
+    };
+    void executeCommit(input, editingId, customStart === null);
   }, [
     durationMinutes,
     fastingFrom,
@@ -249,14 +271,30 @@ export default function CalculatorScreen() {
     customStart,
     reminderPreference,
     editingId,
-    updateSession,
-    createSession,
-    reportReminder,
-    resetForm,
+    executeCommit,
   ]);
 
+  const handleConflictResolved = useCallback(() => {
+    const pending = pendingRef.current;
+    setConflicts(null);
+    if (!pending) return;
+    // "Start now" means now, not the moment the popup opened.
+    const input = pending.startNow ? { ...pending.input, startTime: new Date() } : pending.input;
+    void executeCommit(input, pending.editId, pending.startNow);
+  }, [executeCommit]);
+
+  const handleConflictCancel = useCallback(() => {
+    pendingRef.current = null;
+    setConflicts(null);
+  }, []);
+
+  const selectDanielFast = useCallback(() => {
+    setSelectedTypes((prev) => (prev.includes(DANIEL_FAST_LABEL) ? prev : [...prev, DANIEL_FAST_LABEL]));
+    setShowDanielInfo(false);
+  }, []);
+
   const commitLabel = editingId ? 'Save changes' : startsInFuture ? 'Schedule fast' : 'Start fast';
-  const commitDisabled = committing || blockedByOpenFast || durationMinutes <= 0;
+  const commitDisabled = committing || durationMinutes <= 0;
 
   return (
     <View style={styles.container}>
@@ -266,9 +304,10 @@ export default function CalculatorScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
+          <DailyVerseCard nowMs={now} />
           {editingId && (
             <View style={styles.editBanner}>
-              <Text style={styles.editBannerText}>Editing your current fast</Text>
+              <Text style={styles.editBannerText}>Editing a fast in progress</Text>
               <Pressable
                 onPress={resetForm}
                 hitSlop={8}
@@ -280,26 +319,22 @@ export default function CalculatorScreen() {
             </View>
           )}
 
-          {blockedByOpenFast && (
-            <View style={styles.notice}>
-              <Text style={styles.noticeTitle}>You have a fast in progress</Text>
-              <Text style={styles.noticeText}>
-                Only one fast can be open at a time. Edit it here, or End & Save it on Today first.
+          <View style={styles.card}>
+            <View style={styles.cardHeaderRow}>
+              <Text style={styles.cardTitle} accessibilityRole="header">
+                Fasting from
               </Text>
               <Pressable
-                onPress={() => openFast && beginEditingFast(openFast.id)}
+                onPress={() => setShowDanielInfo(true)}
                 accessibilityRole="button"
-                style={({ pressed }) => [styles.noticeButton, { opacity: pressed ? 0.7 : 1 }]}
+                accessibilityLabel="What is the Daniel Fast?"
+                hitSlop={6}
+                style={styles.infoButton}
               >
-                <Text style={styles.noticeButtonText}>Edit current fast</Text>
+                <Info size={18} color={colors.primary} />
+                <Text style={styles.infoButtonText}>What is the Daniel Fast?</Text>
               </Pressable>
             </View>
-          )}
-
-          <View style={styles.card}>
-            <Text style={styles.cardTitle} accessibilityRole="header">
-              Fasting from
-            </Text>
             <View style={styles.chipRow}>
               {FASTING_TYPES.map((type) => {
                 const selected = selectedTypes.includes(type);
@@ -419,6 +454,28 @@ export default function CalculatorScreen() {
                 );
               })}
             </View>
+            {selectedTypes.includes(DANIEL_FAST_LABEL) && (
+              <View style={styles.daniel}>
+                <Text style={styles.hint}>Daniel Fast length</Text>
+                <View style={styles.chipRow}>
+                  {DAY_LENGTH_PRESETS.map((days) => {
+                    const selected = durationMinutes === days * 24 * 60;
+                    return (
+                      <Pressable
+                        key={days}
+                        onPress={() => selectPreset(days * 24, 0)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${days} days`}
+                        accessibilityState={{ selected }}
+                        style={[styles.chip, selected && styles.chipSelected]}
+                      >
+                        <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{days} days</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
             <View style={styles.durationRow}>
               <View style={styles.durationField}>
                 <TextInput
@@ -426,7 +483,7 @@ export default function CalculatorScreen() {
                   value={hours}
                   onChangeText={(text) => setHours(text.replace(/[^0-9]/g, ''))}
                   keyboardType="number-pad"
-                  maxLength={3}
+                  maxLength={4}
                   inputAccessoryViewID={Platform.OS === 'ios' ? INPUT_ACCESSORY_ID : undefined}
                   accessibilityLabel="Hours"
                 />
@@ -558,6 +615,14 @@ export default function CalculatorScreen() {
       {Platform.OS === 'android' && showAndroidTime && (
         <DateTimePicker value={tempDate} mode="time" display="default" onChange={handleAndroidTime} />
       )}
+
+      <FastConflictModal conflicts={conflicts} onResolved={handleConflictResolved} onCancel={handleConflictCancel} />
+      <DanielFastInfoModal
+        visible={showDanielInfo}
+        onClose={() => setShowDanielInfo(false)}
+        onSelect={selectDanielFast}
+        alreadySelected={selectedTypes.includes(DANIEL_FAST_LABEL)}
+      />
     </View>
   );
 }
@@ -575,6 +640,10 @@ const createStyles = (colors: ThemeColors) =>
       gap: 12,
     },
     cardTitle: { color: colors.text, fontSize: 17, fontWeight: '700' },
+    cardHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
+    infoButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },
+    infoButtonText: { color: colors.primary, fontSize: 14, fontWeight: '600' },
+    daniel: { gap: 8 },
     hint: { color: colors.textSecondary, fontSize: 14, lineHeight: 20 },
     chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     chip: {
@@ -666,18 +735,6 @@ const createStyles = (colors: ThemeColors) =>
     },
     editBannerText: { color: colors.text, fontSize: 15, fontWeight: '600', flexShrink: 1 },
     editBannerAction: { color: colors.primary, fontSize: 15, fontWeight: '700' },
-    notice: {
-      backgroundColor: colors.surface,
-      borderRadius: layout.cardRadius,
-      borderWidth: 1,
-      borderColor: colors.primary,
-      padding: 16,
-      gap: 6,
-    },
-    noticeTitle: { color: colors.text, fontSize: 16, fontWeight: '700' },
-    noticeText: { color: colors.textSecondary, fontSize: 14, lineHeight: 20 },
-    noticeButton: { minHeight: 44, justifyContent: 'center' },
-    noticeButtonText: { color: colors.primary, fontSize: 16, fontWeight: '700' },
     inputAccessory: {
       backgroundColor: colors.surface,
       borderTopWidth: StyleSheet.hairlineWidth,

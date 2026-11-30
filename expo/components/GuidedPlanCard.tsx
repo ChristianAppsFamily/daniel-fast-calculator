@@ -1,64 +1,91 @@
 import { useState } from 'react';
-import {
-  Alert,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { X } from 'lucide-react-native';
+import { Alert, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { router } from 'expo-router';
 import { useTheme } from '@/contexts/ThemeContext';
+import {
+  MAX_PLAN_LENGTH_DAYS,
+  PLAN_LENGTH_PRESETS,
+  clampPlanLength,
+  getPlanDayNumber,
+  useGuidedPlan,
+} from '@/contexts/GuidedPlanContext';
 import { layout } from '@/constants/layout';
-import { GUIDED_PLAN_LENGTH_DAYS, GuidedPlanState } from '@/hooks/useGuidedPlan';
+import { localDateKey } from '@/utils/fastSession';
+import CheckInNoteModal from '@/components/CheckInNoteModal';
 
 interface Props {
-  plan: GuidedPlanState;
+  nowMs: number;
 }
 
-/** 21-day plan entry on Today. Daily notes live only on this device. */
-export default function GuidedPlanCard({ plan }: Props) {
+/** Check-in plan on Today. Length is editable, and daily notes live only on this device. */
+export default function GuidedPlanCard({ nowMs }: Props) {
   const { colors } = useTheme();
-  const [checkInOpen, setCheckInOpen] = useState(false);
-  const [draft, setDraft] = useState('');
+  const { isLoaded, startDateKey, lengthDays, notes, start, restart, setLengthDays } = useGuidedPlan();
+  const [noteDateKey, setNoteDateKey] = useState<string | null>(null);
+  const [editingLength, setEditingLength] = useState(false);
+  const [customDays, setCustomDays] = useState('');
 
-  if (!plan.isLoaded) return null;
+  if (!isLoaded) return null;
 
-  const openCheckIn = () => {
-    setDraft(plan.todayNote);
-    setCheckInOpen(true);
+  const todayKey = localDateKey(nowMs);
+  const started = startDateKey !== null;
+  const dayNumber = getPlanDayNumber(startDateKey, nowMs);
+  const finished = started && dayNumber > lengthDays;
+  const todayNote = notes[todayKey] ?? '';
+  const noteCount = Object.keys(notes).length;
+  const dayShown = Math.min(Math.max(dayNumber, 1), lengthDays);
+  const progress = started ? Math.min(1, dayNumber / lengthDays) : 0;
+  const showLengthEditor = !started || editingLength;
+
+  const applyLength = (requested: number) => {
+    const next = clampPlanLength(requested);
+    const apply = () => {
+      setLengthDays(next);
+      setCustomDays('');
+      Keyboard.dismiss();
+    };
+    if (started && !finished && next < dayNumber) {
+      Alert.alert(
+        'Shorten the plan?',
+        `You are on day ${dayNumber}. A ${next}-day plan will show as complete. Your notes stay on this device.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Shorten Plan', onPress: apply },
+        ],
+      );
+      return;
+    }
+    apply();
   };
 
-  const saveCheckIn = () => {
-    plan.saveTodayNote(draft);
-    setCheckInOpen(false);
+  const applyCustom = () => {
+    const value = parseInt(customDays, 10);
+    if (!Number.isFinite(value) || value < 1) {
+      Alert.alert('Invalid length', `Enter a number of days from 1 to ${MAX_PLAN_LENGTH_DAYS}.`);
+      return;
+    }
+    applyLength(value);
   };
 
   const confirmRestart = () => {
-    Alert.alert('Restart the 21-day plan?', 'Day 1 will be today. Your saved notes stay on this device.', [
+    Alert.alert('Restart the plan?', 'Day 1 will be today. Your saved notes stay on this device.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Restart', onPress: plan.restart },
+      { text: 'Restart', onPress: restart },
     ]);
   };
 
-  const dayShown = Math.min(Math.max(plan.dayNumber, 1), GUIDED_PLAN_LENGTH_DAYS);
-  const progress = plan.started ? Math.min(1, plan.dayNumber / GUIDED_PLAN_LENGTH_DAYS) : 0;
-
-  let title = '21-day Daniel Fast';
+  let title = `${lengthDays}-day plan`;
   let subtitle = 'Track a day-by-day plan with a private note each day.';
   let actionLabel = 'Begin plan';
-  let onAction = plan.start;
+  let onAction: () => void = start;
 
-  if (plan.started && !plan.finished) {
-    title = `Day ${dayShown} of ${GUIDED_PLAN_LENGTH_DAYS}`;
-    subtitle = plan.todayNote ? 'Today\u2019s check-in is saved.' : 'Add a note about how today is going.';
-    actionLabel = plan.todayNote ? 'Edit check-in' : 'Daily check-in';
-    onAction = openCheckIn;
-  } else if (plan.finished) {
-    title = '21 days complete';
+  if (started && !finished) {
+    title = `Day ${dayShown} of ${lengthDays}`;
+    subtitle = todayNote ? 'Today\u2019s check-in is saved.' : 'Add a note about how today is going.';
+    actionLabel = todayNote ? 'Edit check-in' : 'Daily check-in';
+    onAction = () => setNoteDateKey(todayKey);
+  } else if (finished) {
+    title = `${lengthDays} days complete`;
     subtitle = 'You finished the plan. Start again whenever you are ready.';
     actionLabel = 'Restart plan';
     onAction = confirmRestart;
@@ -71,14 +98,64 @@ export default function GuidedPlanCard({ plan }: Props) {
       </Text>
       <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{subtitle}</Text>
 
-      {plan.started && (
+      {started && (
         <View
           style={[styles.track, { backgroundColor: colors.border }]}
           accessible
           accessibilityRole="progressbar"
-          accessibilityLabel={`Plan progress, day ${dayShown} of ${GUIDED_PLAN_LENGTH_DAYS}`}
+          accessibilityLabel={`Plan progress, day ${dayShown} of ${lengthDays}`}
         >
           <View style={[styles.fill, { backgroundColor: colors.primary, width: `${progress * 100}%` }]} />
+        </View>
+      )}
+
+      {showLengthEditor && (
+        <View style={styles.lengthBlock}>
+          <Text style={[styles.lengthLabel, { color: colors.textSecondary }]}>Plan length</Text>
+          <View style={styles.chipRow}>
+            {PLAN_LENGTH_PRESETS.map((days) => {
+              const selected = lengthDays === days;
+              return (
+                <Pressable
+                  key={days}
+                  onPress={() => applyLength(days)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={`${days} days`}
+                  style={[
+                    styles.chip,
+                    { borderColor: selected ? colors.primary : colors.border, backgroundColor: selected ? colors.primary : colors.background },
+                  ]}
+                >
+                  <Text style={[styles.chipText, { color: selected ? colors.white : colors.text }]}>{days}d</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <View style={styles.customRow}>
+            <TextInput
+              value={customDays}
+              onChangeText={(text) => setCustomDays(text.replace(/[^0-9]/g, ''))}
+              keyboardType="number-pad"
+              maxLength={3}
+              placeholder={`Custom days (1-${MAX_PLAN_LENGTH_DAYS})`}
+              placeholderTextColor={colors.textMuted}
+              returnKeyType="done"
+              onSubmitEditing={applyCustom}
+              style={[
+                styles.customInput,
+                { backgroundColor: colors.inputBackground, borderColor: colors.border, color: colors.text },
+              ]}
+              accessibilityLabel="Custom plan length in days"
+            />
+            <Pressable
+              onPress={applyCustom}
+              accessibilityRole="button"
+              style={[styles.applyButton, { borderColor: colors.primary }]}
+            >
+              <Text style={[styles.applyText, { color: colors.primary }]}>Set</Text>
+            </Pressable>
+          </View>
         </View>
       )}
 
@@ -93,53 +170,31 @@ export default function GuidedPlanCard({ plan }: Props) {
         <Text style={[styles.buttonText, { color: colors.white }]}>{actionLabel}</Text>
       </Pressable>
 
-      <Modal visible={checkInOpen} animationType="slide" transparent onRequestClose={() => setCheckInOpen(false)}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={[styles.overlay, { backgroundColor: colors.modalOverlay }]}
+      <View style={styles.linkRow}>
+        {started && (
+          <Pressable
+            onPress={() => setEditingLength((value) => !value)}
+            accessibilityRole="button"
+            style={styles.linkButton}
+          >
+            <Text style={[styles.linkText, { color: colors.primary }]}>
+              {editingLength ? 'Done' : 'Change length'}
+            </Text>
+          </Pressable>
+        )}
+        <Pressable
+          onPress={() => router.push('/notes')}
+          accessibilityRole="button"
+          accessibilityLabel={`All check-in notes, ${noteCount} saved`}
+          style={styles.linkButton}
         >
-          <View style={[styles.sheet, { backgroundColor: colors.background }]}>
-            <View style={styles.sheetHeader}>
-              <Text style={[styles.sheetTitle, { color: colors.text }]} accessibilityRole="header">
-                Day {dayShown} check-in
-              </Text>
-              <Pressable
-                onPress={() => setCheckInOpen(false)}
-                hitSlop={10}
-                accessibilityRole="button"
-                accessibilityLabel="Close check-in"
-                style={styles.closeButton}
-              >
-                <X size={22} color={colors.textSecondary} />
-              </Pressable>
-            </View>
-            <TextInput
-              value={draft}
-              onChangeText={setDraft}
-              multiline
-              placeholder="How is today going? Add anything you want to remember."
-              placeholderTextColor={colors.textMuted}
-              style={[
-                styles.input,
-                { backgroundColor: colors.inputBackground, borderColor: colors.border, color: colors.text },
-              ]}
-              accessibilityLabel="Daily note"
-              textAlignVertical="top"
-            />
-            <Text style={[styles.privacy, { color: colors.textMuted }]}>Notes are stored only on this device.</Text>
-            <Pressable
-              onPress={saveCheckIn}
-              accessibilityRole="button"
-              style={({ pressed }) => [
-                styles.button,
-                { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 },
-              ]}
-            >
-              <Text style={[styles.buttonText, { color: colors.white }]}>Save check-in</Text>
-            </Pressable>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+          <Text style={[styles.linkText, { color: colors.note }]}>
+            All check-in notes{noteCount > 0 ? ` (${noteCount})` : ''}
+          </Text>
+        </Pressable>
+      </View>
+
+      <CheckInNoteModal dateKey={noteDateKey} onClose={() => setNoteDateKey(null)} />
     </View>
   );
 }
@@ -155,6 +210,36 @@ const styles = StyleSheet.create({
   subtitle: { fontSize: 14, lineHeight: 20 },
   track: { height: 8, borderRadius: 4, overflow: 'hidden' },
   fill: { height: 8, borderRadius: 4 },
+  lengthBlock: { gap: 8 },
+  lengthLabel: { fontSize: 13, fontWeight: '600' },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: {
+    minHeight: 40,
+    paddingHorizontal: 14,
+    borderRadius: layout.pillRadius,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chipText: { fontSize: 15, fontWeight: '600' },
+  customRow: { flexDirection: 'row', gap: 8 },
+  customInput: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: layout.controlRadius,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    fontSize: 16,
+  },
+  applyButton: {
+    minWidth: 64,
+    minHeight: 44,
+    borderRadius: layout.controlRadius,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  applyText: { fontSize: 15, fontWeight: '700' },
   button: {
     minHeight: 48,
     borderRadius: layout.controlRadius,
@@ -163,23 +248,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   buttonText: { fontSize: 16, fontWeight: '700' },
-  overlay: { flex: 1, justifyContent: 'flex-end' },
-  sheet: {
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: layout.screenPadding,
-    paddingBottom: 32,
-    gap: 12,
-  },
-  sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sheetTitle: { fontSize: 20, fontWeight: '700' },
-  closeButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  input: {
-    minHeight: 140,
-    borderRadius: layout.controlRadius,
-    borderWidth: 1,
-    padding: 14,
-    fontSize: 16,
-  },
-  privacy: { fontSize: 12 },
+  linkRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 },
+  linkButton: { minHeight: 44, justifyContent: 'center' },
+  linkText: { fontSize: 15, fontWeight: '600' },
 });

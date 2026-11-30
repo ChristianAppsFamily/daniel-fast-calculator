@@ -23,6 +23,8 @@ export interface ThemeColors {
   inputBackground: string;
   modalOverlay: string;
   errorBackground: string;
+  /** Accent for check-in notes, separate from fast colors. */
+  note: string;
 }
 
 const lightColors: ThemeColors = {
@@ -42,6 +44,7 @@ const lightColors: ThemeColors = {
   inputBackground: '#FAFAFA',
   modalOverlay: 'rgba(0, 0, 0, 0.4)',
   errorBackground: '#FEE2E2',
+  note: '#3B82F6',
 };
 
 const darkColors: ThemeColors = {
@@ -61,6 +64,7 @@ const darkColors: ThemeColors = {
   inputBackground: '#2A2A2A',
   modalOverlay: 'rgba(0, 0, 0, 0.7)',
   errorBackground: '#3D1515',
+  note: '#60A5FA',
 };
 
 const APPEARANCE_KEY = 'appearance_mode';

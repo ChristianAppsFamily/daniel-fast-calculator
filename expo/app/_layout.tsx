@@ -4,6 +4,7 @@ import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { FastingProvider } from '@/contexts/FastingContext';
+import { GuidedPlanProvider } from '@/contexts/GuidedPlanContext';
 import { ThemeProvider, useTheme } from '@/contexts/ThemeContext';
 import { PurchaseProvider } from '@/contexts/PurchaseContext';
 import { configureNotificationHandler } from '@/utils/notificationsSetup';
@@ -31,6 +32,13 @@ function RootLayoutNav() {
           headerTitleStyle: { color: colors.text },
         }}
       />
+      <Stack.Screen
+        name="notes"
+        options={{
+          title: 'Check-in Notes',
+          headerTitleStyle: { color: colors.text },
+        }}
+      />
       <Stack.Screen name="+not-found" />
     </Stack>
   );
@@ -46,9 +54,11 @@ export default function RootLayout() {
       <ThemeProvider>
         <PurchaseProvider>
           <FastingProvider>
-            <GestureHandlerRootView style={{ flex: 1 }}>
-              <RootLayoutNav />
-            </GestureHandlerRootView>
+            <GuidedPlanProvider>
+              <GestureHandlerRootView style={{ flex: 1 }}>
+                <RootLayoutNav />
+              </GestureHandlerRootView>
+            </GuidedPlanProvider>
           </FastingProvider>
         </PurchaseProvider>
       </ThemeProvider>

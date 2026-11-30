@@ -1,6 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import type { FastingRecord } from '@/types/fasting';
-import { isOpenSession } from '@/utils/fastSession';
+import { formatFastName, getCategoryLabels, isOpenSession } from '@/utils/fastSession';
 
 const STABLE_PREFIX = 'fast-end-';
 
@@ -41,7 +41,7 @@ export async function cancelFastReminder(record: ReminderTarget): Promise<void> 
  * An absolute date trigger keeps the end instant fixed across time zone and DST changes.
  */
 export async function scheduleFastReminder(
-  record: Pick<FastingRecord, 'id' | 'reminderId' | 'endTime'>,
+  record: Pick<FastingRecord, 'id' | 'reminderId' | 'endTime' | 'fastingFrom' | 'fastingType' | 'customFastingType'>,
   soundEnabled: boolean,
 ): Promise<ReminderOutcome> {
   const endMs = Date.parse(record.endTime);
@@ -65,7 +65,7 @@ export async function scheduleFastReminder(
       identifier: reminderId,
       content: {
         title: 'Fast Complete',
-        body: 'Congratulations! Your fasting period has ended.',
+        body: `Congratulations! Your ${formatFastName(getCategoryLabels(record as FastingRecord))} has ended.`,
         sound: soundEnabled ? 'default' : undefined,
         data: { fastId: record.id },
       },

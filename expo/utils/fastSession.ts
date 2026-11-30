@@ -88,11 +88,20 @@ export function formatClockSpoken(totalSeconds: number): string {
 }
 
 export function formatMinutes(minutes: number): string {
-  const h = Math.floor(minutes / 60);
+  const totalHours = Math.floor(minutes / 60);
   const m = minutes % 60;
-  if (h === 0) return `${m}m`;
-  if (m === 0) return `${h}h`;
-  return `${h}h ${m}m`;
+  // Long fasts such as a 21-day Daniel Fast read better in days.
+  if (totalHours >= 72) {
+    const d = Math.floor(totalHours / 24);
+    const h = totalHours % 24;
+    const parts = [`${d}d`];
+    if (h > 0) parts.push(`${h}h`);
+    if (m > 0) parts.push(`${m}m`);
+    return parts.join(' ');
+  }
+  if (totalHours === 0) return `${m}m`;
+  if (m === 0) return `${totalHours}h`;
+  return `${totalHours}h ${m}m`;
 }
 
 /** Local calendar day key, `YYYY-MM-DD`. */
@@ -159,4 +168,58 @@ export function isValidRecord(value: unknown): value is FastingRecord {
     !Number.isNaN(Date.parse(r.startTime)) &&
     !Number.isNaN(Date.parse(r.endTime))
   );
+}
+
+const DANIEL_FAST_NAME = 'Daniel Fast';
+
+/** Natural-language name for a fast: "Daniel Fast", "Food and TV fast", "Daniel Fast and TV". */
+export function formatFastName(labels: string[]): string {
+  const clean = labels.filter(Boolean);
+  if (clean.length === 0) return 'Fast';
+  const joined =
+    clean.length === 1
+      ? clean[0]
+      : `${clean.slice(0, -1).join(', ')} and ${clean[clean.length - 1]}`;
+  return clean.includes(DANIEL_FAST_NAME) ? joined : `${joined} fast`;
+}
+
+/** Lowercased, trimmed category keys used to detect two fasts fasting from the same thing. */
+export function getCategoryKeys(record: Pick<FastingRecord, 'fastingFrom' | 'fastingType' | 'customFastingType'>): string[] {
+  return getCategoryLabels(record as FastingRecord).map((label) => label.trim().toLowerCase());
+}
+
+export interface CategoryConflict {
+  record: FastingRecord;
+  /** Display names of the categories both fasts share. */
+  categories: string[];
+}
+
+/**
+ * Open fasts that share at least one category with `fastingFrom`.
+ * Ignores `excludeId` so a fast being edited does not conflict with itself.
+ */
+export function findCategoryConflicts(
+  fastingFrom: string[],
+  openFasts: FastingRecord[],
+  excludeId?: string,
+): CategoryConflict[] {
+  const wanted = new Map<string, string>();
+  for (const label of getCategoryLabels({ fastingFrom } as FastingRecord)) {
+    wanted.set(label.trim().toLowerCase(), label.trim());
+  }
+  const conflicts: CategoryConflict[] = [];
+  for (const record of openFasts) {
+    if (record.id === excludeId || !isOpenSession(record)) continue;
+    const shared: string[] = [];
+    const seen = new Set<string>();
+    for (const label of getCategoryLabels(record)) {
+      const key = label.trim().toLowerCase();
+      if (wanted.has(key) && !seen.has(key)) {
+        seen.add(key);
+        shared.push(wanted.get(key) ?? label);
+      }
+    }
+    if (shared.length > 0) conflicts.push({ record, categories: shared });
+  }
+  return conflicts;
 }

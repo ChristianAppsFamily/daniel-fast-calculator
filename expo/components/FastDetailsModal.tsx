@@ -17,6 +17,7 @@ import { useFasting } from '@/contexts/FastingContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { layout } from '@/constants/layout';
 import {
+  formatFastName,
   formatMinutes,
   getActualMinutes,
   getCategoryLabels,
@@ -130,14 +131,14 @@ export default function FastDetailsModal({ recordId, onClose }: Props) {
 
   const handleShare = useCallback(async () => {
     if (!record) return;
-    const labels = getCategoryLabels(record).join(', ');
+    const name = formatFastName(getCategoryLabels(record));
     const saved = !isOpenSession(record);
     const duration = formatMinutes(saved ? getActualMinutes(record) : record.durationMinutes);
     try {
       await Share.share({
         message: saved
-          ? `I fasted from ${labels} for ${duration} with Daniel Fast Calculator.`
-          : `I'm fasting from ${labels} for ${duration}. Ends ${formatDateTime(plannedEndMs(record), use24)}.`,
+          ? `I completed a ${name} for ${duration} with Daniel Fast Calculator.`
+          : `I'm doing a ${name} for ${duration}. Ends ${formatDateTime(plannedEndMs(record), use24)}.`,
       });
     } catch {
       // User dismissed the share sheet.

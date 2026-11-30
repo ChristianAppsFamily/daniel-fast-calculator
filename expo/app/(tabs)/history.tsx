@@ -21,7 +21,7 @@ import type { FastingRecord } from '@/types/fasting';
 
 export default function HistoryScreen() {
   const { colors } = useTheme();
-  const { openFast, pastFasts, settings, clearHistory, beginRepeatingFast, isLoading } = useFasting();
+  const { openFasts, pastFasts, settings, clearHistory, beginRepeatingFast, isLoading } = useFasting();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const use24 = settings.use24HourFormat;
@@ -45,7 +45,7 @@ export default function HistoryScreen() {
   const handleClear = useCallback(() => {
     Alert.alert(
       'Clear saved fasts?',
-      'This permanently removes every saved fast from this device. A fast in progress is kept.',
+      'This permanently removes every saved fast from this device. Fasts in progress are kept.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Clear All', style: 'destructive', onPress: () => void clearHistory() },
@@ -103,15 +103,17 @@ export default function HistoryScreen() {
 
   const header = (
     <View style={styles.headerWrap}>
-      {openFast && (
+      {openFasts.length > 0 && (
         <Pressable
           onPress={() => router.navigate('/')}
           accessibilityRole="button"
           style={({ pressed }) => [styles.openCard, { opacity: pressed ? 0.8 : 1 }]}
         >
-          <Text style={styles.openTitle}>A fast is in progress</Text>
+          <Text style={styles.openTitle}>
+            {openFasts.length === 1 ? 'A fast is in progress' : `${openFasts.length} fasts in progress`}
+          </Text>
           <Text style={styles.openText}>
-            It appears here after you End & Save it. Tap to view it on Today.
+            They appear here after you End & Save them. Tap to view them on Today.
           </Text>
         </Pressable>
       )}

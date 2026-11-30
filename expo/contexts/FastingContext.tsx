@@ -17,7 +17,9 @@ import {
   ReminderOutcome,
 } from '@/utils/fastReminders';
 import {
+  CategoryConflict,
   MINUTE_MS,
+  findCategoryConflicts,
   getEffectiveEndMs,
   getSessionPhase,
   isOpenSession,
@@ -41,11 +43,13 @@ export interface SessionInput {
 
 export type CreateSessionResult =
   | { ok: true; record: FastingRecord; reminder: ReminderOutcome | null }
-  | { ok: false; reason: 'open_session_exists' | 'invalid' };
+  | { ok: false; reason: 'invalid' }
+  | { ok: false; reason: 'category_conflict'; conflicts: CategoryConflict[] };
 
 export type UpdateSessionResult =
   | { ok: true; record: FastingRecord; reminder: ReminderOutcome | null }
-  | { ok: false; reason: 'not_found' | 'invalid' };
+  | { ok: false; reason: 'not_found' | 'invalid' }
+  | { ok: false; reason: 'category_conflict'; conflicts: CategoryConflict[] };
 
 function newSessionId(): string {
   return `${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
@@ -93,18 +97,6 @@ function migrateFromV1(records: FastingRecord[], nowMs: number): FastingRecord[]
     }
     return base;
   });
-}
-
-/** Never keep more than one open session; the most recently created wins. */
-function enforceSingleOpenSession(records: FastingRecord[]): FastingRecord[] {
-  const open = records.filter(isOpenSession);
-  if (open.length <= 1) return records;
-  const keep = open.reduce((a, b) => (Date.parse(b.createdAt) > Date.parse(a.createdAt) ? b : a));
-  return records.map((record) =>
-    isOpenSession(record) && record.id !== keep.id
-      ? { ...record, status: 'completed', actualEndTime: record.endTime, reminderSet: false }
-      : record,
-  );
 }
 
 export const [FastingProvider, useFasting] = createContextHook(() => {
@@ -161,7 +153,6 @@ export const [FastingProvider, useFasting] = createContextHook(() => {
       if (!migrated) {
         loaded = migrateFromV1(loaded, Date.now());
       }
-      loaded = enforceSingleOpenSession(loaded);
 
       historyRef.current = loaded;
       setHistory(loaded);
@@ -200,14 +191,25 @@ export const [FastingProvider, useFasting] = createContextHook(() => {
     return () => clearTimeout(timer);
   }, [isLoading, foregroundTick]);
 
-  const openFast = useMemo(() => history.find(isOpenSession) ?? null, [history]);
+  /** Every open session (scheduled, running, or goal reached), soonest planned end first. */
+  const openFasts = useMemo(
+    () => history.filter(isOpenSession).sort((a, b) => plannedEndMs(a) - plannedEndMs(b)),
+    [history],
+  );
 
-  /** Open session that is scheduled or still running (what the watch mirrors). */
+  /**
+   * The started, not-yet-finished fast that ends soonest. The Apple Watch mirrors this one,
+   * because it can only show a single fast.
+   */
   const activeFast = useMemo(() => {
-    if (!openFast) return null;
-    return getSessionPhase(openFast, Date.now()) === 'goalReached' ? null : openFast;
+    const nowMs = Date.now();
+    return (
+      openFasts.find((record) => getSessionPhase(record, nowMs) === 'active') ??
+      openFasts.find((record) => getSessionPhase(record, nowMs) === 'scheduled') ??
+      null
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openFast, foregroundTick]);
+  }, [openFasts, foregroundTick]);
 
   const pastFasts = useMemo(
     () =>
@@ -219,9 +221,6 @@ export const [FastingProvider, useFasting] = createContextHook(() => {
 
   const createSession = useCallback(
     async (input: SessionInput): Promise<CreateSessionResult> => {
-      if (historyRef.current.some(isOpenSession)) {
-        return { ok: false, reason: 'open_session_exists' };
-      }
       const startTimeMs = input.startTime.getTime();
       if (
         Number.isNaN(startTimeMs) ||
@@ -229,6 +228,12 @@ export const [FastingProvider, useFasting] = createContextHook(() => {
         input.durationMinutes <= 0
       ) {
         return { ok: false, reason: 'invalid' };
+      }
+
+      // Checked against the ref so rapid taps cannot create two fasts for the same category.
+      const conflicts = findCategoryConflicts(input.fastingFrom, historyRef.current);
+      if (conflicts.length > 0) {
+        return { ok: false, reason: 'category_conflict', conflicts };
       }
 
       const record: FastingRecord = {
@@ -271,6 +276,11 @@ export const [FastingProvider, useFasting] = createContextHook(() => {
         input.durationMinutes <= 0
       ) {
         return { ok: false, reason: 'invalid' };
+      }
+
+      const conflicts = findCategoryConflicts(input.fastingFrom, historyRef.current, id);
+      if (conflicts.length > 0) {
+        return { ok: false, reason: 'category_conflict', conflicts };
       }
 
       const updated = patchRecord(id, {
@@ -462,7 +472,7 @@ export const [FastingProvider, useFasting] = createContextHook(() => {
   return {
     history,
     settings,
-    openFast,
+    openFasts,
     activeFast,
     pastFasts,
     foregroundTick,

@@ -1,89 +1,29 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { router } from 'expo-router';
 import { useFasting } from '@/contexts/FastingContext';
 import { useTheme, ThemeColors } from '@/contexts/ThemeContext';
-import { layout, timerDigits } from '@/constants/layout';
+import { layout } from '@/constants/layout';
 import { useNow } from '@/hooks/useNow';
-import { useGuidedPlan } from '@/hooks/useGuidedPlan';
 import FastDetailsModal from '@/components/FastDetailsModal';
 import GuidedPlanCard from '@/components/GuidedPlanCard';
-import {
-  formatClock,
-  formatClockSpoken,
-  formatMinutes,
-  getCategoryLabels,
-  getCountdownSeconds,
-  getElapsedPercent,
-  getSessionPhase,
-  plannedEndMs,
-  startMs,
-} from '@/utils/fastSession';
-import { formatDateTime } from '@/utils/formatDateTime';
+import DailyVerseCard from '@/components/DailyVerseCard';
+import OpenFastCard from '@/components/OpenFastCard';
 import { formatHours, getLastSevenDayTotals } from '@/utils/weeklyTotals';
-import type { SessionPhase } from '@/types/fasting';
-
-function phaseLabel(phase: SessionPhase): string {
-  switch (phase) {
-    case 'scheduled':
-      return 'Scheduled';
-    case 'active':
-      return 'Active fast';
-    case 'goalReached':
-      return 'Goal reached';
-    default: {
-      const exhaustive: never = phase;
-      return exhaustive;
-    }
-  }
-}
-
-function countdownCaption(phase: SessionPhase): string {
-  switch (phase) {
-    case 'scheduled':
-      return 'until your fast starts';
-    case 'active':
-      return 'remaining';
-    case 'goalReached':
-      return 'Your goal is complete. Save this fast to log it.';
-    default: {
-      const exhaustive: never = phase;
-      return exhaustive;
-    }
-  }
-}
 
 export default function TodayScreen() {
   const { colors } = useTheme();
-  const { openFast, history, settings, endAndSaveFast, isLoading } = useFasting();
+  const { openFasts, history, settings, isLoading } = useFasting();
   const isFocused = useIsFocused();
   const now = useNow(1000, isFocused);
-  const plan = useGuidedPlan(now);
   const [detailsId, setDetailsId] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
 
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const use24 = settings.use24HourFormat;
 
   const weekly = useMemo(() => getLastSevenDayTotals(history, now), [history, now]);
   const weeklyTotal = weekly.reduce((sum, day) => sum + day.hours, 0);
   const weeklyMax = Math.max(1, ...weekly.map((day) => day.hours));
-
-  const handleEndAndSave = useCallback(async () => {
-    if (!openFast || saving) return;
-    setSaving(true);
-    try {
-      await endAndSaveFast(openFast.id);
-    } finally {
-      setSaving(false);
-    }
-  }, [openFast, saving, endAndSaveFast]);
-
-  const phase = openFast ? getSessionPhase(openFast, now) : null;
-  const seconds = openFast ? getCountdownSeconds(openFast, now) : 0;
-  const percent = openFast ? getElapsedPercent(openFast, now) : 0;
-
   const weeklySummary = weekly
     .map((day) => `${day.isToday ? 'Today' : day.label} ${formatHours(day.hours)}`)
     .join(', ');
@@ -91,77 +31,28 @@ export default function TodayScreen() {
   return (
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {isLoading ? null : openFast && phase ? (
-          <View style={styles.card}>
-            <View style={styles.pill}>
-              <Text style={styles.pillText}>{phaseLabel(phase)}</Text>
-            </View>
-            <Text style={styles.sessionTitle} numberOfLines={2}>
-              {getCategoryLabels(openFast).join(', ')} · {formatMinutes(openFast.durationMinutes)}
-            </Text>
+        <DailyVerseCard nowMs={now} />
 
-            <Text
-              style={[styles.clock, timerDigits]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              maxFontSizeMultiplier={1.3}
-              accessibilityRole="timer"
-              accessibilityLabel={
-                phase === 'goalReached'
-                  ? 'Goal reached. Zero time remaining.'
-                  : `${formatClockSpoken(seconds)} ${
-                      phase === 'scheduled' ? 'until your fast starts' : 'remaining'
-                    }`
-              }
-            >
-              {formatClock(seconds)}
-            </Text>
-            <Text style={styles.caption}>{countdownCaption(phase)}</Text>
-
-            <View
-              style={styles.track}
-              accessible
-              accessibilityRole="progressbar"
-              accessibilityLabel={`${Math.round(percent)} percent of your fast elapsed`}
-            >
-              <View style={[styles.fill, { width: `${percent}%` }]} />
-            </View>
-            <View style={styles.timesRow}>
-              <View style={styles.timeBlock}>
-                <Text style={styles.timeLabel}>Start</Text>
-                <Text style={styles.timeValue}>{formatDateTime(startMs(openFast), use24)}</Text>
-              </View>
-              <View style={styles.timeBlock}>
-                <Text style={[styles.timeLabel, styles.alignEnd]}>Planned end</Text>
-                <Text style={[styles.timeValue, styles.alignEnd]}>
-                  {formatDateTime(plannedEndMs(openFast), use24)}
-                </Text>
-              </View>
-            </View>
-
-            {phase !== 'scheduled' && (
-              <Pressable
-                onPress={() => void handleEndAndSave()}
-                disabled={saving}
-                accessibilityRole="button"
-                accessibilityLabel="End and save fast"
-                style={({ pressed }) => [
-                  styles.primaryButton,
-                  { opacity: saving ? 0.5 : pressed ? 0.85 : 1 },
-                ]}
-              >
-                <Text style={styles.primaryButtonText}>End & Save</Text>
-              </Pressable>
-            )}
+        {isLoading ? null : openFasts.length > 0 ? (
+          <>
+            {openFasts.map((record) => (
+              <OpenFastCard
+                key={record.id}
+                record={record}
+                nowMs={now}
+                use24Hour={settings.use24HourFormat}
+                onOpenDetails={setDetailsId}
+              />
+            ))}
             <Pressable
-              onPress={() => setDetailsId(openFast.id)}
+              onPress={() => router.navigate('/calculator')}
               accessibilityRole="button"
-              accessibilityLabel="Fast details"
-              style={({ pressed }) => [styles.ghostButton, { opacity: pressed ? 0.7 : 1 }]}
+              accessibilityLabel="Start another fast"
+              style={({ pressed }) => [styles.secondaryButton, { opacity: pressed ? 0.8 : 1 }]}
             >
-              <Text style={styles.ghostButtonText}>Fast details</Text>
+              <Text style={styles.secondaryButtonText}>Start another fast</Text>
             </Pressable>
-          </View>
+          </>
         ) : (
           <View style={styles.card}>
             <Text style={styles.sessionTitle}>No fast in progress</Text>
@@ -215,7 +106,7 @@ export default function TodayScreen() {
           </View>
         </View>
 
-        <GuidedPlanCard plan={plan} />
+        <GuidedPlanCard nowMs={now} />
       </ScrollView>
 
       <FastDetailsModal recordId={detailsId} onClose={() => setDetailsId(null)} />
@@ -239,35 +130,7 @@ const createStyles = (colors: ThemeColors) =>
       padding: 18,
       gap: 10,
     },
-    pill: {
-      alignSelf: 'flex-start',
-      backgroundColor: colors.primaryLight,
-      borderRadius: layout.pillRadius,
-      paddingHorizontal: 12,
-      paddingVertical: 5,
-    },
-    pillText: { color: colors.primary, fontSize: 13, fontWeight: '700' },
     sessionTitle: { color: colors.text, fontSize: 18, fontWeight: '700' },
-    clock: {
-      color: colors.primary,
-      fontSize: 56,
-      textAlign: 'center',
-      marginTop: 4,
-    },
-    caption: { color: colors.textSecondary, fontSize: 14, textAlign: 'center' },
-    track: {
-      height: 10,
-      borderRadius: 5,
-      backgroundColor: colors.border,
-      overflow: 'hidden',
-      marginTop: 6,
-    },
-    fill: { height: 10, borderRadius: 5, backgroundColor: colors.primary },
-    timesRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
-    timeBlock: { flex: 1 },
-    timeLabel: { color: colors.textSecondary, fontSize: 12 },
-    timeValue: { color: colors.text, fontSize: 14, fontWeight: '600', marginTop: 2 },
-    alignEnd: { textAlign: 'right' },
     primaryButton: {
       minHeight: 52,
       borderRadius: layout.controlRadius,
@@ -277,13 +140,15 @@ const createStyles = (colors: ThemeColors) =>
       marginTop: 6,
     },
     primaryButtonText: { color: colors.white, fontSize: 17, fontWeight: '700' },
-    ghostButton: {
-      minHeight: 44,
+    secondaryButton: {
+      minHeight: 50,
       borderRadius: layout.controlRadius,
+      borderWidth: 1,
+      borderColor: colors.primary,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    ghostButtonText: { color: colors.primary, fontSize: 16, fontWeight: '600' },
+    secondaryButtonText: { color: colors.primary, fontSize: 16, fontWeight: '700' },
     emptyText: { color: colors.textSecondary, fontSize: 15, lineHeight: 22 },
     chartHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
     sectionTitle: { color: colors.text, fontSize: 18, fontWeight: '700' },
