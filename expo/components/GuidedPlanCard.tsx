@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Alert, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useTheme } from '@/contexts/ThemeContext';
 import {
   MAX_PLAN_LENGTH_DAYS,
@@ -24,6 +24,17 @@ export default function GuidedPlanCard({ nowMs }: Props) {
   const [noteDateKey, setNoteDateKey] = useState<string | null>(null);
   const [editingLength, setEditingLength] = useState(false);
   const [customDays, setCustomDays] = useState('');
+
+  // Leaving Today (tab switch or pushed screen) always returns the card to its main view.
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        setEditingLength(false);
+        setCustomDays('');
+        Keyboard.dismiss();
+      };
+    }, []),
+  );
 
   if (!isLoaded) return null;
 

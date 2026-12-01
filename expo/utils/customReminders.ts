@@ -142,6 +142,15 @@ export function isValidReminder(value: unknown): value is CustomReminder {
   );
 }
 
+export type NotificationPermissionStatus = 'granted' | 'denied' | 'undetermined';
+
+export async function getNotificationPermissionStatus(): Promise<NotificationPermissionStatus> {
+  const current = await Notifications.getPermissionsAsync();
+  if (current.status === 'granted') return 'granted';
+  if (current.status === 'denied') return 'denied';
+  return 'undetermined';
+}
+
 /** Asks only when the system has not decided yet. Never prompts from a background reconcile. */
 export async function ensureNotificationPermission(allowPrompt: boolean): Promise<boolean> {
   const current = await Notifications.getPermissionsAsync();

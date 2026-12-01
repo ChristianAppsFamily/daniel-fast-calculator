@@ -15,7 +15,7 @@ import {
   TouchableWithoutFeedback,
   View,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { Info, Plus, X } from 'lucide-react-native';
@@ -68,6 +68,7 @@ export default function CalculatorScreen() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [committing, setCommitting] = useState(false);
   const commitLock = useRef(false);
+  const scrollRef = useRef<ScrollView>(null);
   const [conflicts, setConflicts] = useState<CategoryConflict[] | null>(null);
   const pendingRef = useRef<{ input: SessionInput; editId: string | null; startNow: boolean } | null>(null);
   const [showDanielInfo, setShowDanielInfo] = useState(false);
@@ -75,6 +76,19 @@ export default function CalculatorScreen() {
   const [showPicker, setShowPicker] = useState(false);
   const [showAndroidTime, setShowAndroidTime] = useState(false);
   const [tempDate, setTempDate] = useState(new Date());
+
+  // Always show the top of the form when this tab gains focus, including the first visit.
+  useFocusEffect(
+    useCallback(() => {
+      const frame = requestAnimationFrame(() => {
+        scrollRef.current?.scrollTo({ x: 0, y: 0, animated: false });
+      });
+      return () => {
+        cancelAnimationFrame(frame);
+        Keyboard.dismiss();
+      };
+    }, []),
+  );
 
   // Apply drafts handed over from Today, Calendar or History. Nothing is saved until the user commits.
   useEffect(() => {
@@ -320,6 +334,8 @@ export default function CalculatorScreen() {
     <View style={styles.container}>
       <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
         <ScrollView
+          ref={scrollRef}
+          contentOffset={{ x: 0, y: 0 }}
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}

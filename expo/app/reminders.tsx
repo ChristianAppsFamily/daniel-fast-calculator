@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
-import { Alert, FlatList, Linking, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, AppState, FlatList, InteractionManager, Linking, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { Plus, Trash2 } from 'lucide-react-native';
 import { useTheme, ThemeColors } from '@/contexts/ThemeContext';
 import { useFasting } from '@/contexts/FastingContext';
@@ -9,6 +10,9 @@ import ReminderEditorModal from '@/components/ReminderEditorModal';
 import {
   CustomReminder,
   MAX_CUSTOM_REMINDERS,
+  NotificationPermissionStatus,
+  ensureNotificationPermission,
+  getNotificationPermissionStatus,
   isOnceReminderPast,
   summarizeReminder,
 } from '@/utils/customReminders';
@@ -22,8 +26,63 @@ export default function RemindersScreen() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<CustomReminder | null>(null);
   const atLimit = reminders.length >= MAX_CUSTOM_REMINDERS;
+  const [permission, setPermission] = useState<NotificationPermissionStatus | null>(null);
+
+  const openSettings = () => void Linking.openSettings();
+
+  // On open, show the system permission pop-up if the user has not decided yet.
+  useFocusEffect(
+    useCallback(() => {
+      let cancelled = false;
+      const task = InteractionManager.runAfterInteractions(() => {
+        void (async () => {
+          try {
+            let status = await getNotificationPermissionStatus();
+            if (cancelled) return;
+            if (status === 'undetermined') {
+              await ensureNotificationPermission(true);
+              status = await getNotificationPermissionStatus();
+            }
+            if (!cancelled) setPermission(status);
+          } catch (error) {
+            console.warn('[Reminders] permission check failed', error);
+          }
+        })();
+      });
+      return () => {
+        cancelled = true;
+        task.cancel();
+      };
+    }, []),
+  );
+
+  // Coming back from iOS Settings should clear the banner without reopening the screen.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      void getNotificationPermissionStatus()
+        .then(setPermission)
+        .catch(() => {});
+    });
+    return () => sub.remove();
+  }, []);
+
+  const showPermissionAlert = () => {
+    Alert.alert(
+      'Notifications are off',
+      'Turn on notifications for Daniel Fast in Settings to create reminders.',
+      [
+        { text: 'Not Now', style: 'cancel' },
+        { text: 'Open Settings', onPress: openSettings },
+      ],
+    );
+  };
 
   const openNew = () => {
+    if (permission === 'denied') {
+      showPermissionAlert();
+      return;
+    }
     setEditing(null);
     setEditorOpen(true);
   };
@@ -65,9 +124,26 @@ export default function RemindersScreen() {
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.list}
         ListHeaderComponent={
-          <Text style={styles.intro}>
-            Set reminders to start a fast, pray, or check in. Up to {MAX_CUSTOM_REMINDERS} reminders.
-          </Text>
+          <View style={styles.headerBlock}>
+            {permission === 'denied' && (
+              <View style={styles.banner} accessibilityRole="alert">
+                <Text style={styles.bannerTitle}>Notifications are off</Text>
+                <Text style={styles.bannerText}>
+                  {"Reminders can't alert you until you allow notifications for Daniel Fast."}
+                </Text>
+                <Pressable
+                  onPress={openSettings}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [styles.bannerButton, { opacity: pressed ? 0.85 : 1 }]}
+                >
+                  <Text style={styles.bannerButtonText}>Open Settings</Text>
+                </Pressable>
+              </View>
+            )}
+            <Text style={styles.intro}>
+              Set reminders to start a fast, pray, or check in. Up to {MAX_CUSTOM_REMINDERS} reminders.
+            </Text>
+          </View>
         }
         ListEmptyComponent={
           isLoaded ? (
@@ -140,6 +216,26 @@ const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
     list: { padding: layout.screenPadding, paddingBottom: 40, gap: 12 },
+    headerBlock: { gap: 12 },
+    banner: {
+      backgroundColor: colors.surface,
+      borderRadius: layout.cardRadius,
+      borderWidth: 1,
+      borderColor: colors.error,
+      padding: 16,
+      gap: 8,
+    },
+    bannerTitle: { color: colors.text, fontSize: 16, fontWeight: '700' },
+    bannerText: { color: colors.textSecondary, fontSize: 14, lineHeight: 20 },
+    bannerButton: {
+      minHeight: 44,
+      borderRadius: layout.controlRadius,
+      backgroundColor: colors.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginTop: 4,
+    },
+    bannerButtonText: { color: colors.white, fontSize: 15, fontWeight: '700' },
     intro: { color: colors.textSecondary, fontSize: 14, lineHeight: 20 },
     row: {
       flexDirection: 'row',
