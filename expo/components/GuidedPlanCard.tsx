@@ -46,7 +46,8 @@ export default function GuidedPlanCard({ nowMs }: Props) {
   const noteCount = Object.keys(notes).length;
   const dayShown = Math.min(Math.max(dayNumber, 1), lengthDays);
   const progress = started ? Math.min(1, dayNumber / lengthDays) : 0;
-  const showLengthEditor = !started || editingLength;
+  // The length picker only opens when the user taps Change length.
+  const showLengthEditor = editingLength;
 
   const applyLength = (requested: number) => {
     const next = clampPlanLength(requested);
@@ -88,9 +89,13 @@ export default function GuidedPlanCard({ nowMs }: Props) {
   // Notes belong to the whole fasting period, so the copy never names a single fast.
   let heading = 'Daily Fasting Notes';
   let line = `${lengthDays}-day plan`;
-  let subtitle = 'Start your plan to add a note each day about your fast.';
-  let actionLabel = 'Begin plan';
-  let onAction: () => void = start;
+  let subtitle = 'Add a note about how your fast is going today.';
+  let actionLabel = "Add today's note";
+  // The first note starts the plan, so Day 1 is the day it is written.
+  let onAction: () => void = () => {
+    start();
+    setNoteDateKey(todayKey);
+  };
 
   if (started && !finished) {
     line = `Day ${dayShown} of ${lengthDays}`;
@@ -186,17 +191,15 @@ export default function GuidedPlanCard({ nowMs }: Props) {
       </Pressable>
 
       <View style={styles.linkRow}>
-        {started && (
-          <Pressable
-            onPress={() => setEditingLength((value) => !value)}
-            accessibilityRole="button"
-            style={styles.linkButton}
-          >
-            <Text style={[styles.linkText, { color: colors.primary }]}>
-              {editingLength ? 'Done' : 'Change length'}
-            </Text>
-          </Pressable>
-        )}
+        <Pressable
+          onPress={() => setEditingLength((value) => !value)}
+          accessibilityRole="button"
+          style={styles.linkButton}
+        >
+          <Text style={[styles.linkText, { color: colors.primary }]}>
+            {editingLength ? 'Done' : 'Change length'}
+          </Text>
+        </Pressable>
         <Pressable
           onPress={() => router.push('/notes')}
           accessibilityRole="button"
