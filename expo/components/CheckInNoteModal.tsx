@@ -17,30 +17,38 @@ import { layout } from '@/constants/layout';
 import { localDateKey, parseDateKey } from '@/utils/fastSession';
 
 interface Props {
+  sessionId: string;
+  startDateKey: string;
+  lengthDays: number;
   /** Local `YYYY-MM-DD`. The modal is hidden when null. */
   dateKey: string | null;
   onClose: () => void;
 }
 
-/** Add, edit or delete the check-in note for one local day. Future days cannot be edited. */
-export default function CheckInNoteModal({ dateKey, onClose }: Props) {
+/** Add, edit or delete the daily note for one day of an open Daniel Fast. */
+export default function CheckInNoteModal({
+  sessionId,
+  startDateKey,
+  lengthDays,
+  dateKey,
+  onClose,
+}: Props) {
   const { colors } = useTheme();
-  const { notes, saveNote, startDateKey, lengthDays } = useGuidedPlan();
+  const { notesForSession, saveNote } = useGuidedPlan();
+  const notes = notesForSession(sessionId);
   const [draft, setDraft] = useState('');
 
   useEffect(() => {
     if (dateKey) setDraft(notes[dateKey] ?? '');
     // Only reset the text when a different day is opened.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dateKey]);
+  }, [dateKey, sessionId]);
 
   if (!dateKey) return null;
 
   const isFuture = dateKey > localDateKey(Date.now());
   const hasSavedNote = !!notes[dateKey];
-  const dayNumber = startDateKey
-    ? getPlanDayNumber(startDateKey, parseDateKey(dateKey).getTime())
-    : 0;
+  const dayNumber = getPlanDayNumber(startDateKey, parseDateKey(dateKey).getTime());
   const insidePlan = dayNumber >= 1 && dayNumber <= lengthDays;
   const dateLabel = parseDateKey(dateKey).toLocaleDateString([], {
     weekday: 'long',
@@ -50,7 +58,7 @@ export default function CheckInNoteModal({ dateKey, onClose }: Props) {
 
   const handleSave = () => {
     if (isFuture) return;
-    saveNote(dateKey, draft);
+    saveNote(sessionId, dateKey, draft);
     onClose();
   };
 
@@ -61,7 +69,7 @@ export default function CheckInNoteModal({ dateKey, onClose }: Props) {
         text: 'Delete Note',
         style: 'destructive',
         onPress: () => {
-          saveNote(dateKey, '');
+          saveNote(sessionId, dateKey, '');
           onClose();
         },
       },

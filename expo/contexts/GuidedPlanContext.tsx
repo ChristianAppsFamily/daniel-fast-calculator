@@ -1,75 +1,59 @@
 import createContextHook from '@nkzw/create-context-hook';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DAY_LENGTH_PRESETS } from '@/constants/danielFastInfo';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { daysBetweenKeys, localDateKey } from '@/utils/fastSession';
 
-const GUIDED_PLAN_KEY = '@guided_plan_v1';
+/** Session-scoped Daniel Fast daily notes. Old global plan shape is left unread for the UI. */
+const DANIEL_NOTES_KEY = '@daniel_fast_notes_v1';
 
-export const PLAN_LENGTH_PRESETS = DAY_LENGTH_PRESETS;
-export const DEFAULT_PLAN_LENGTH_DAYS = 21;
-export const MAX_PLAN_LENGTH_DAYS = 365;
-
-interface StoredPlan {
-  startDateKey: string | null;
-  /** A missing value in older installs reads as 21 days. */
-  lengthDays: number;
-  /** Check-in notes by local `YYYY-MM-DD`. Stored only on this device. */
-  notes: Record<string, string>;
+interface StoredNotes {
+  /** Notes keyed by fasting session id, then by local `YYYY-MM-DD`. */
+  bySession: Record<string, Record<string, string>>;
 }
 
-const EMPTY_PLAN: StoredPlan = {
-  startDateKey: null,
-  lengthDays: DEFAULT_PLAN_LENGTH_DAYS,
-  notes: {},
-};
+const EMPTY: StoredNotes = { bySession: {} };
 
-export function clampPlanLength(value: number): number {
-  if (!Number.isFinite(value)) return DEFAULT_PLAN_LENGTH_DAYS;
-  return Math.min(MAX_PLAN_LENGTH_DAYS, Math.max(1, Math.round(value)));
-}
-
-function parsePlan(raw: string | null): StoredPlan {
-  if (!raw) return EMPTY_PLAN;
+function parseNotes(raw: string | null): StoredNotes {
+  if (!raw) return EMPTY;
   try {
-    const parsed = JSON.parse(raw) as Partial<StoredPlan>;
-    const notes: Record<string, string> = {};
-    if (parsed.notes && typeof parsed.notes === 'object') {
-      for (const [key, value] of Object.entries(parsed.notes)) {
-        if (typeof value === 'string' && value.trim()) notes[key] = value;
+    const parsed = JSON.parse(raw) as Partial<StoredNotes>;
+    const bySession: Record<string, Record<string, string>> = {};
+    if (parsed.bySession && typeof parsed.bySession === 'object') {
+      for (const [sessionId, notes] of Object.entries(parsed.bySession)) {
+        if (!notes || typeof notes !== 'object') continue;
+        const cleaned: Record<string, string> = {};
+        for (const [dateKey, text] of Object.entries(notes)) {
+          if (typeof text === 'string' && text.trim()) cleaned[dateKey] = text;
+        }
+        if (Object.keys(cleaned).length > 0) bySession[sessionId] = cleaned;
       }
     }
-    return {
-      startDateKey: typeof parsed.startDateKey === 'string' ? parsed.startDateKey : null,
-      lengthDays:
-        typeof parsed.lengthDays === 'number' ? clampPlanLength(parsed.lengthDays) : DEFAULT_PLAN_LENGTH_DAYS,
-      notes,
-    };
+    return { bySession };
   } catch {
-    return EMPTY_PLAN;
+    return EMPTY;
   }
 }
 
-/** Day 1 is the start date. Returns 0 when the plan has not started. */
+/** Day 1 is the start date. Returns 0 when there is no start. */
 export function getPlanDayNumber(startDateKey: string | null, nowMs: number): number {
   if (!startDateKey) return 0;
   return daysBetweenKeys(startDateKey, localDateKey(nowMs)) + 1;
 }
 
 export const [GuidedPlanProvider, useGuidedPlan] = createContextHook(() => {
-  const [plan, setPlan] = useState<StoredPlan>(EMPTY_PLAN);
+  const [store, setStore] = useState<StoredNotes>(EMPTY);
   const [isLoaded, setIsLoaded] = useState(false);
-  const planRef = useRef<StoredPlan>(EMPTY_PLAN);
+  const storeRef = useRef<StoredNotes>(EMPTY);
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     let cancelled = false;
-    AsyncStorage.getItem(GUIDED_PLAN_KEY)
+    AsyncStorage.getItem(DANIEL_NOTES_KEY)
       .then((raw) => {
         if (cancelled) return;
-        const loaded = parsePlan(raw);
-        planRef.current = loaded;
-        setPlan(loaded);
+        const loaded = parseNotes(raw);
+        storeRef.current = loaded;
+        setStore(loaded);
       })
       .catch(() => {})
       .finally(() => {
@@ -80,56 +64,52 @@ export const [GuidedPlanProvider, useGuidedPlan] = createContextHook(() => {
     };
   }, []);
 
-  const persist = useCallback((next: StoredPlan) => {
-    planRef.current = next;
-    setPlan(next);
+  const persist = useCallback((next: StoredNotes) => {
+    storeRef.current = next;
+    setStore(next);
     writeQueueRef.current = writeQueueRef.current
-      .then(() => AsyncStorage.setItem(GUIDED_PLAN_KEY, JSON.stringify(next)))
-      .catch((error) => console.error('Error saving guided plan', error));
+      .then(() => AsyncStorage.setItem(DANIEL_NOTES_KEY, JSON.stringify(next)))
+      .catch((error) => console.error('Error saving Daniel Fast notes', error));
   }, []);
 
-  const start = useCallback(() => {
-    persist({ ...planRef.current, startDateKey: localDateKey(Date.now()) });
-  }, [persist]);
-
-  const restart = start;
-
-  const setLengthDays = useCallback(
-    (days: number) => {
-      persist({ ...planRef.current, lengthDays: clampPlanLength(days) });
+  const notesForSession = useCallback(
+    (sessionId: string | null | undefined): Record<string, string> => {
+      if (!sessionId) return {};
+      return store.bySession[sessionId] ?? {};
     },
-    [persist],
+    [store.bySession],
   );
 
-  /** Saves the note for a local date; empty text deletes it. Notes survive restarts and length changes. */
+  const notesListForSession = useCallback(
+    (sessionId: string | null | undefined): { dateKey: string; text: string }[] => {
+      const notes = notesForSession(sessionId);
+      return Object.entries(notes)
+        .map(([dateKey, text]) => ({ dateKey, text }))
+        .sort((a, b) => (a.dateKey < b.dateKey ? 1 : -1));
+    },
+    [notesForSession],
+  );
+
+  /** Saves the note for a local date on a Daniel Fast session; empty text deletes it. */
   const saveNote = useCallback(
-    (dateKey: string, text: string) => {
-      const notes = { ...planRef.current.notes };
+    (sessionId: string, dateKey: string, text: string) => {
+      if (!sessionId) return;
+      const bySession = { ...storeRef.current.bySession };
+      const notes = { ...(bySession[sessionId] ?? {}) };
       const trimmed = text.trim();
       if (trimmed) notes[dateKey] = trimmed;
       else delete notes[dateKey];
-      persist({ ...planRef.current, notes });
+      if (Object.keys(notes).length === 0) delete bySession[sessionId];
+      else bySession[sessionId] = notes;
+      persist({ bySession });
     },
     [persist],
-  );
-
-  const notesList = useMemo(
-    () =>
-      Object.entries(plan.notes)
-        .map(([dateKey, text]) => ({ dateKey, text }))
-        .sort((a, b) => (a.dateKey < b.dateKey ? 1 : -1)),
-    [plan.notes],
   );
 
   return {
     isLoaded,
-    startDateKey: plan.startDateKey,
-    lengthDays: plan.lengthDays,
-    notes: plan.notes,
-    notesList,
-    start,
-    restart,
-    setLengthDays,
+    notesForSession,
+    notesListForSession,
     saveNote,
   };
 });

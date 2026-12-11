@@ -13,6 +13,7 @@ import {
   formatMinutes,
   getActualMinutes,
   getCategoryLabels,
+  getDanielDayProgress,
   getEffectiveEndMs,
   startMs,
 } from '@/utils/fastSession';
@@ -82,6 +83,15 @@ export default function HistoryScreen() {
                 <Text style={styles.goalText}>{`  of ${formatMinutes(item.durationMinutes)} goal`}</Text>
               ) : null}
             </Text>
+            {(() => {
+              const progress = getDanielDayProgress(item);
+              if (!progress || cancelled) return null;
+              return (
+                <Text style={styles.danielDays}>
+                  {`Completed ${progress.x} of ${progress.y} days`}
+                </Text>
+              );
+            })()}
             <Text style={styles.time}>
               {formatDateTime(startMs(item), use24)} {'\u2192'} {formatDateTime(getEffectiveEndMs(item), use24)}
             </Text>
@@ -206,6 +216,7 @@ const createStyles = (colors: ThemeColors) =>
     badgeTextMuted: { color: colors.textSecondary },
     duration: { color: colors.text, fontSize: 24, fontWeight: '800' },
     goalText: { color: colors.textSecondary, fontSize: 14, fontWeight: '500' },
+    danielDays: { color: colors.primary, fontSize: 15, fontWeight: '700' },
     time: { color: colors.textSecondary, fontSize: 13, lineHeight: 18 },
     repeatButton: {
       minHeight: 48,

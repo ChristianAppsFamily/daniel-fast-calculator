@@ -2,15 +2,40 @@ import { useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme, ThemeColors } from '@/contexts/ThemeContext';
 import { getPlanDayNumber, useGuidedPlan } from '@/contexts/GuidedPlanContext';
+import { useFasting } from '@/contexts/FastingContext';
 import { layout } from '@/constants/layout';
-import { parseDateKey } from '@/utils/fastSession';
+import {
+  findOpenDanielFast,
+  getPlannedDays,
+  localDateKey,
+  parseDateKey,
+} from '@/utils/fastSession';
 import CheckInNoteModal from '@/components/CheckInNoteModal';
 
 export default function NotesScreen() {
   const { colors } = useTheme();
-  const { notesList, startDateKey, lengthDays, isLoaded } = useGuidedPlan();
+  const { openFasts } = useFasting();
+  const { notesListForSession, isLoaded } = useGuidedPlan();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [editKey, setEditKey] = useState<string | null>(null);
+
+  const danielFast = useMemo(() => findOpenDanielFast(openFasts), [openFasts]);
+  const startDateKey = danielFast ? localDateKey(Date.parse(danielFast.startTime)) : null;
+  const lengthDays = danielFast ? getPlannedDays(danielFast) : 0;
+  const notesList = notesListForSession(danielFast?.id);
+
+  if (isLoaded && !danielFast) {
+    return (
+      <View style={styles.container}>
+        <View style={[styles.emptyCard, { margin: layout.screenPadding }]}>
+          <Text style={styles.emptyTitle}>No Daniel Fast in progress</Text>
+          <Text style={styles.emptyText}>
+            Daily Fasting Notes appear when you start a Daniel Fast. Free-form writing lives in the Journal tab.
+          </Text>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -21,7 +46,7 @@ export default function NotesScreen() {
         ListEmptyComponent={
           isLoaded ? (
             <View style={styles.emptyCard}>
-              <Text style={styles.emptyTitle}>No fasting notes yet</Text>
+              <Text style={styles.emptyTitle}>No notes for this fast yet</Text>
               <Text style={styles.emptyText}>
                 Add a daily note from the Daily Fasting Notes card on Today. Notes stay on this device.
               </Text>
@@ -55,7 +80,15 @@ export default function NotesScreen() {
           );
         }}
       />
-      <CheckInNoteModal dateKey={editKey} onClose={() => setEditKey(null)} />
+      {danielFast && startDateKey ? (
+        <CheckInNoteModal
+          sessionId={danielFast.id}
+          startDateKey={startDateKey}
+          lengthDays={lengthDays}
+          dateKey={editKey}
+          onClose={() => setEditKey(null)}
+        />
+      ) : null}
     </View>
   );
 }

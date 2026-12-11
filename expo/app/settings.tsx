@@ -21,6 +21,7 @@ import { router } from 'expo-router';
 import { useTheme, AppearanceMode } from '@/contexts/ThemeContext';
 import { usePurchase } from '@/contexts/PurchaseContext';
 import { PRIVACY_POLICY_URL } from '@/constants/legal';
+import Constants from 'expo-constants';
 
 interface SettingRowProps {
   icon: React.ReactNode;
@@ -371,6 +372,13 @@ export default function SettingsScreen() {
 
       <View style={styles.aboutSection}>
         <Text style={styles.appName}>The Daniel Fast Calculator</Text>
+        <Text style={styles.versionText} testID="app-version-label">
+          {`Version ${Constants.expoConfig?.version ?? '1.0.3'} (${
+            Constants.expoConfig?.ios?.buildNumber ??
+            Constants.nativeBuildVersion ??
+            '4'
+          })`}
+        </Text>
         <Text style={styles.footerLabel}>Developed By</Text>
         <Text style={styles.footerCompany}>Christian App Empire LLC</Text>
         <Text style={styles.footerCopyright}>Copyright © 2026</Text>
@@ -575,6 +583,11 @@ const createStyles = (colors: ReturnType<typeof useTheme>['colors']) => StyleShe
     fontWeight: '600' as const,
     color: colors.text,
     marginBottom: 4,
+  },
+  versionText: {
+    fontSize: 13,
+    color: colors.textSecondary,
+    marginBottom: 12,
   },
   footerLabel: {
     fontSize: 12,

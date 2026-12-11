@@ -5,6 +5,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { FastingProvider } from '@/contexts/FastingContext';
 import { GuidedPlanProvider } from '@/contexts/GuidedPlanContext';
+import { JournalProvider } from '@/contexts/JournalContext';
 import { RemindersProvider } from '@/contexts/RemindersContext';
 import { ThemeProvider, useTheme } from '@/contexts/ThemeContext';
 import { PurchaseProvider } from '@/contexts/PurchaseContext';
@@ -43,7 +44,7 @@ function RootLayoutNav() {
       <Stack.Screen
         name="notes"
         options={{
-          title: 'Daily Fasting Notes',
+          title: 'Notes for this fast',
           headerTitleStyle: { color: colors.text },
         }}
       />
@@ -63,11 +64,13 @@ export default function RootLayout() {
         <PurchaseProvider>
           <FastingProvider>
             <GuidedPlanProvider>
-              <RemindersProvider>
-                <GestureHandlerRootView style={{ flex: 1 }}>
-                  <RootLayoutNav />
-                </GestureHandlerRootView>
-              </RemindersProvider>
+              <JournalProvider>
+                <RemindersProvider>
+                  <GestureHandlerRootView style={{ flex: 1 }}>
+                    <RootLayoutNav />
+                  </GestureHandlerRootView>
+                </RemindersProvider>
+              </JournalProvider>
             </GuidedPlanProvider>
           </FastingProvider>
         </PurchaseProvider>

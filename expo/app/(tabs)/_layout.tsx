@@ -3,7 +3,7 @@ import { InteractionManager, Platform, Pressable, StyleSheet, View } from 'react
 import { BottomTabBar, BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import * as SplashScreen from 'expo-splash-screen';
 import { Tabs, router } from 'expo-router';
-import { Calculator, History, Settings, CalendarDays, Sun } from 'lucide-react-native';
+import { BookOpen, Calculator, History, Settings, CalendarDays, Sun } from 'lucide-react-native';
 import { BannerAdComponent, bootstrapAdsAfterUiReady } from '@/components/AdManager';
 import { useTheme } from '@/contexts/ThemeContext';
 import { runAppEngagementOnLaunch } from '@/utils/appEngagement';
@@ -131,6 +131,13 @@ export default function TabLayout() {
         options={{
           title: 'Calendar',
           tabBarIcon: ({ color, size }) => <CalendarDays size={size} color={color} />,
+        }}
+      />
+      <Tabs.Screen
+        name="journal"
+        options={{
+          title: 'Journal',
+          tabBarIcon: ({ color, size }) => <BookOpen size={size} color={color} />,
         }}
       />
       <Tabs.Screen

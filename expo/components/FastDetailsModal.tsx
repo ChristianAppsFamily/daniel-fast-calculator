@@ -21,6 +21,7 @@ import {
   formatMinutes,
   getActualMinutes,
   getCategoryLabels,
+  getDanielDayProgress,
   getEffectiveEndMs,
   getSessionPhase,
   isOpenSession,
@@ -152,6 +153,7 @@ export default function FastDetailsModal({ recordId, onClose }: Props) {
   const reminderOn = !!record?.reminderSet;
   const reminderWanted = record?.reminderPreference ?? reminderOn;
 
+  const danielProgress = record ? getDanielDayProgress(record) : null;
   const rows: { label: string; value: string }[] = record
     ? [
         { label: 'Status', value: statusLabel(record, phase) },
@@ -165,6 +167,14 @@ export default function FastDetailsModal({ recordId, onClose }: Props) {
           ? [
               { label: 'Ended', value: formatDateTime(getEffectiveEndMs(record), use24) },
               { label: 'Actual duration', value: formatMinutes(getActualMinutes(record)) },
+              ...(danielProgress
+                ? [
+                    {
+                      label: 'Days completed',
+                      value: `Completed ${danielProgress.x} of ${danielProgress.y} days`,
+                    },
+                  ]
+                : []),
             ]
           : []),
         { label: 'Planned duration', value: formatMinutes(record.durationMinutes) },

@@ -223,3 +223,42 @@ export function findCategoryConflicts(
   }
   return conflicts;
 }
+
+/** True when the record includes the Daniel Fast category. */
+export function isDanielFast(record: Pick<FastingRecord, 'fastingFrom' | 'fastingType' | 'customFastingType'>): boolean {
+  return getCategoryLabels(record as FastingRecord).some(
+    (label) => label.trim().toLowerCase() === 'daniel fast',
+  );
+}
+
+/** Planned length in whole days for a session (ceil of duration). Minimum 1. */
+export function getPlannedDays(record: Pick<FastingRecord, 'durationMinutes'>): number {
+  return Math.max(1, Math.ceil(record.durationMinutes / (24 * 60)));
+}
+
+/**
+ * Open Daniel Fast to drive the Today tracker. When more than one is open,
+ * prefer the soonest planned end (same idea as Watch sync).
+ */
+export function findOpenDanielFast(openFasts: FastingRecord[]): FastingRecord | null {
+  const candidates = openFasts.filter((r) => isOpenSession(r) && isDanielFast(r));
+  if (candidates.length === 0) return null;
+  return candidates.reduce((soonest, next) =>
+    plannedEndMs(next) < plannedEndMs(soonest) ? next : soonest,
+  );
+}
+
+/**
+ * Days completed vs planned for a saved Daniel Fast.
+ * X is calendar days from start through the effective end, capped at Y.
+ * Returns null when the record is not a Daniel Fast.
+ */
+export function getDanielDayProgress(record: FastingRecord): { x: number; y: number } | null {
+  if (!isDanielFast(record)) return null;
+  const y = getPlannedDays(record);
+  const startKey = localDateKey(startMs(record));
+  const endKey = localDateKey(getEffectiveEndMs(record));
+  const raw = daysBetweenKeys(startKey, endKey) + 1;
+  const x = Math.min(y, Math.max(1, raw));
+  return { x, y };
+}
