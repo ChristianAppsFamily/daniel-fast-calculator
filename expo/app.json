@@ -2,7 +2,7 @@
   "expo": {
     "name": "Daniel Fast Calculator",
     "slug": "fastcalc-daniel-fast-timer",
-    "version": "1.0.3",
+    "version": "1.0.4",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "rork-app",
@@ -17,7 +17,7 @@
       "supportsTablet": false,
       "bundleIdentifier": "com.christianappempire.danielfast",
       "appStoreUrl": "https://apps.apple.com/us/app/daniel-fast-calculator/id6762534882",
-      "buildNumber": "4",
+      "buildNumber": "1",
       "splash": {
         "image": "./assets/images/splash-screen.png",
         "resizeMode": "cover",

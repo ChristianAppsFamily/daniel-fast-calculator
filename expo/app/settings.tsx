@@ -373,7 +373,7 @@ export default function SettingsScreen() {
       <View style={styles.aboutSection}>
         <Text style={styles.appName}>The Daniel Fast Calculator</Text>
         <Text style={styles.versionText} testID="app-version-label">
-          {`Version ${Constants.expoConfig?.version ?? '1.0.3'} (${
+          {`Version ${Constants.expoConfig?.version ?? '1.0.4'} (${
             Constants.expoConfig?.ios?.buildNumber ??
             Constants.nativeBuildVersion ??
             '4'
