@@ -41,13 +41,6 @@ function RootLayoutNav() {
           headerTitleStyle: { color: colors.text },
         }}
       />
-      <Stack.Screen
-        name="notes"
-        options={{
-          title: 'Notes for this fast',
-          headerTitleStyle: { color: colors.text },
-        }}
-      />
       <Stack.Screen name="+not-found" />
     </Stack>
   );

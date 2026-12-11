@@ -3,29 +3,28 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { daysBetweenKeys, localDateKey } from '@/utils/fastSession';
 
-/** Session-scoped Daniel Fast daily notes. Old global plan shape is left unread for the UI. */
-const DANIEL_NOTES_KEY = '@daniel_fast_notes_v1';
+/** Session-scoped Daniel Fast day check-ins (local date keys). */
+const DANIEL_CHECKINS_KEY = '@daniel_checkins_v1';
 
-interface StoredNotes {
-  /** Notes keyed by fasting session id, then by local `YYYY-MM-DD`. */
-  bySession: Record<string, Record<string, string>>;
+interface StoredCheckIns {
+  /** Checked-in local `YYYY-MM-DD` keys keyed by fasting session id. */
+  bySession: Record<string, string[]>;
 }
 
-const EMPTY: StoredNotes = { bySession: {} };
+const EMPTY: StoredCheckIns = { bySession: {} };
 
-function parseNotes(raw: string | null): StoredNotes {
+function parseCheckIns(raw: string | null): StoredCheckIns {
   if (!raw) return EMPTY;
   try {
-    const parsed = JSON.parse(raw) as Partial<StoredNotes>;
-    const bySession: Record<string, Record<string, string>> = {};
+    const parsed = JSON.parse(raw) as Partial<StoredCheckIns>;
+    const bySession: Record<string, string[]> = {};
     if (parsed.bySession && typeof parsed.bySession === 'object') {
-      for (const [sessionId, notes] of Object.entries(parsed.bySession)) {
-        if (!notes || typeof notes !== 'object') continue;
-        const cleaned: Record<string, string> = {};
-        for (const [dateKey, text] of Object.entries(notes)) {
-          if (typeof text === 'string' && text.trim()) cleaned[dateKey] = text;
-        }
-        if (Object.keys(cleaned).length > 0) bySession[sessionId] = cleaned;
+      for (const [sessionId, days] of Object.entries(parsed.bySession)) {
+        if (!Array.isArray(days)) continue;
+        const cleaned = [
+          ...new Set(days.filter((key): key is string => typeof key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(key))),
+        ].sort();
+        if (cleaned.length > 0) bySession[sessionId] = cleaned;
       }
     }
     return { bySession };
@@ -40,18 +39,25 @@ export function getPlanDayNumber(startDateKey: string | null, nowMs: number): nu
   return daysBetweenKeys(startDateKey, localDateKey(nowMs)) + 1;
 }
 
+/** Local date key for day N of a plan (1-based). */
+export function dateKeyForPlanDay(startDateKey: string, dayNumber: number): string {
+  const start = new Date(`${startDateKey}T12:00:00`);
+  start.setDate(start.getDate() + (dayNumber - 1));
+  return localDateKey(start.getTime());
+}
+
 export const [GuidedPlanProvider, useGuidedPlan] = createContextHook(() => {
-  const [store, setStore] = useState<StoredNotes>(EMPTY);
+  const [store, setStore] = useState<StoredCheckIns>(EMPTY);
   const [isLoaded, setIsLoaded] = useState(false);
-  const storeRef = useRef<StoredNotes>(EMPTY);
+  const storeRef = useRef<StoredCheckIns>(EMPTY);
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     let cancelled = false;
-    AsyncStorage.getItem(DANIEL_NOTES_KEY)
+    AsyncStorage.getItem(DANIEL_CHECKINS_KEY)
       .then((raw) => {
         if (cancelled) return;
-        const loaded = parseNotes(raw);
+        const loaded = parseCheckIns(raw);
         storeRef.current = loaded;
         setStore(loaded);
       })
@@ -64,52 +70,65 @@ export const [GuidedPlanProvider, useGuidedPlan] = createContextHook(() => {
     };
   }, []);
 
-  const persist = useCallback((next: StoredNotes) => {
+  const persist = useCallback((next: StoredCheckIns) => {
     storeRef.current = next;
     setStore(next);
     writeQueueRef.current = writeQueueRef.current
-      .then(() => AsyncStorage.setItem(DANIEL_NOTES_KEY, JSON.stringify(next)))
-      .catch((error) => console.error('Error saving Daniel Fast notes', error));
+      .then(() => AsyncStorage.setItem(DANIEL_CHECKINS_KEY, JSON.stringify(next)))
+      .catch((error) => console.error('Error saving Daniel Fast check-ins', error));
   }, []);
 
-  const notesForSession = useCallback(
-    (sessionId: string | null | undefined): Record<string, string> => {
-      if (!sessionId) return {};
-      return store.bySession[sessionId] ?? {};
+  const checkedDaysForSession = useCallback(
+    (sessionId: string | null | undefined): string[] => {
+      if (!sessionId) return [];
+      return store.bySession[sessionId] ?? [];
     },
     [store.bySession],
   );
 
-  const notesListForSession = useCallback(
-    (sessionId: string | null | undefined): { dateKey: string; text: string }[] => {
-      const notes = notesForSession(sessionId);
-      return Object.entries(notes)
-        .map(([dateKey, text]) => ({ dateKey, text }))
-        .sort((a, b) => (a.dateKey < b.dateKey ? 1 : -1));
+  const isDayChecked = useCallback(
+    (sessionId: string | null | undefined, dateKey: string): boolean => {
+      if (!sessionId) return false;
+      return (store.bySession[sessionId] ?? []).includes(dateKey);
     },
-    [notesForSession],
+    [store.bySession],
   );
 
-  /** Saves the note for a local date on a Daniel Fast session; empty text deletes it. */
-  const saveNote = useCallback(
-    (sessionId: string, dateKey: string, text: string) => {
-      if (!sessionId) return;
-      const bySession = { ...storeRef.current.bySession };
-      const notes = { ...(bySession[sessionId] ?? {}) };
-      const trimmed = text.trim();
-      if (trimmed) notes[dateKey] = trimmed;
-      else delete notes[dateKey];
-      if (Object.keys(notes).length === 0) delete bySession[sessionId];
-      else bySession[sessionId] = notes;
-      persist({ bySession });
+  /**
+   * Marks a local day checked in for a Daniel Fast session.
+   * Returns false when the day is already checked or outside the allowed window.
+   */
+  const checkInDay = useCallback(
+    (
+      sessionId: string,
+      dateKey: string,
+      options: { startDateKey: string; lengthDays: number; todayKey: string },
+    ): boolean => {
+      if (!sessionId || !dateKey) return false;
+      const { startDateKey, lengthDays, todayKey } = options;
+      const lastPlanKey = dateKeyForPlanDay(startDateKey, lengthDays);
+      const maxAllowed = todayKey < lastPlanKey ? todayKey : lastPlanKey;
+      if (dateKey < startDateKey || dateKey > maxAllowed) return false;
+
+      const existing = storeRef.current.bySession[sessionId] ?? [];
+      if (existing.includes(dateKey)) return false;
+
+      const nextDays = [...existing, dateKey].sort();
+      persist({
+        bySession: {
+          ...storeRef.current.bySession,
+          [sessionId]: nextDays,
+        },
+      });
+      return true;
     },
     [persist],
   );
 
   return {
     isLoaded,
-    notesForSession,
-    notesListForSession,
-    saveNote,
+    checkedDaysForSession,
+    isDayChecked,
+    checkInDay,
   };
 });

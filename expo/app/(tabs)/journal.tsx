@@ -11,10 +11,14 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
 import { Plus, Trash2, X } from 'lucide-react-native';
 import { useTheme, ThemeColors } from '@/contexts/ThemeContext';
 import { JournalEntry, useJournal } from '@/contexts/JournalContext';
 import { layout } from '@/constants/layout';
+import { getDailyVerse } from '@/constants/bibleVerses';
+import { localDateKey } from '@/utils/fastSession';
+import { useNow } from '@/hooks/useNow';
 
 const PAGE_BG = '#FFFFFF';
 const PAGE_INK = '#111111';
@@ -38,6 +42,12 @@ export default function JournalScreen() {
   const { colors } = useTheme();
   const { entries, isLoaded, addEntry, updateEntry, deleteEntry } = useJournal();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const isFocused = useIsFocused();
+  const nowMs = useNow(60_000, isFocused);
+  const dateKey = localDateKey(nowMs);
+  // getDailyVerse reads the current date, so key the memo on the local day.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const verse = useMemo(() => getDailyVerse(), [dateKey]);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<JournalEntry | null>(null);
   const [draft, setDraft] = useState('');
@@ -96,13 +106,16 @@ export default function JournalScreen() {
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.list}
         ListHeaderComponent={
-          <Text style={styles.intro}>A quiet place to write. Entries stay on this device.</Text>
+          <View style={styles.verseIntro} accessible accessibilityLabel={`Today's verse. ${verse.text} ${verse.reference}`}>
+            <Text style={styles.verseText}>{verse.text}</Text>
+            <Text style={styles.verseRef}>{verse.reference}</Text>
+          </View>
         }
         ListEmptyComponent={
           isLoaded ? (
             <View style={styles.emptyPage}>
-              <Text style={styles.emptyTitle}>Blank page</Text>
-              <Text style={styles.emptyText}>Start a journal entry whenever you want.</Text>
+              <Text style={styles.emptyTitle}>Write To Remember</Text>
+              <Text style={styles.emptyText}>Your journey is yours.</Text>
               <Pressable
                 onPress={openNew}
                 accessibilityRole="button"
@@ -202,7 +215,9 @@ const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
     list: { padding: layout.screenPadding, paddingBottom: 40, gap: 14 },
-    intro: { color: colors.textSecondary, fontSize: 14, lineHeight: 20 },
+    verseIntro: { gap: 4, marginBottom: 2 },
+    verseText: { color: colors.text, fontSize: 15, lineHeight: 22, fontStyle: 'italic' },
+    verseRef: { color: colors.textSecondary, fontSize: 13, fontWeight: '600' },
     pageCard: {
       backgroundColor: PAGE_BG,
       borderRadius: 20,
