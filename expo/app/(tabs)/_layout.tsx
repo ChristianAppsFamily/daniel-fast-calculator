@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { InteractionManager, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { BottomTabBar, BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import * as SplashScreen from 'expo-splash-screen';
@@ -11,7 +11,7 @@ import { runAppEngagementOnLaunch } from '@/utils/appEngagement';
 const IOS_ATT_DELAY_MS = 500;
 const ENGAGEMENT_AFTER_ADS_MS = 1200;
 
-function SettingsHeaderButton({ color }: { color: string }) {
+const SettingsHeaderButton = memo(function SettingsHeaderButton({ color }: { color: string }) {
   return (
     <Pressable
       onPress={() => router.push('/settings')}
@@ -23,16 +23,16 @@ function SettingsHeaderButton({ color }: { color: string }) {
       <Settings size={22} color={color} />
     </Pressable>
   );
-}
+});
 
-function TabBarWithBanner(props: BottomTabBarProps) {
+const TabBarWithBanner = memo(function TabBarWithBanner(props: BottomTabBarProps) {
   return (
     <View style={tabBarStyles.shell}>
       <BannerAdComponent />
       <BottomTabBar {...props} />
     </View>
   );
-}
+});
 
 const tabBarStyles = StyleSheet.create({
   shell: {
@@ -52,6 +52,12 @@ const tabBarStyles = StyleSheet.create({
 export default function TabLayout() {
   const { colors } = useTheme();
   const startupStarted = useRef(false);
+  const headerRight = useMemo(() => {
+    function HeaderRight() {
+      return <SettingsHeaderButton color={colors.primary} />;
+    }
+    return HeaderRight;
+  }, [colors.primary]);
 
   useEffect(() => {
     void SplashScreen.hideAsync().catch(() => {});
@@ -97,7 +103,8 @@ export default function TabLayout() {
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.disabled,
         headerShown: true,
-        headerRight: () => <SettingsHeaderButton color={colors.primary} />,
+        headerRight,
+        freezeOnBlur: true,
         headerStyle: {
           backgroundColor: '#000000',
         },

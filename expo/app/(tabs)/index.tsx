@@ -106,7 +106,9 @@ export default function TodayScreen() {
           </View>
         </View>
 
-        <GuidedPlanCard nowMs={now} />
+        {openFasts.map((record) => (
+          <GuidedPlanCard key={record.id} record={record} nowMs={now} />
+        ))}
       </ScrollView>
 
       <FastDetailsModal recordId={detailsId} onClose={() => setDetailsId(null)} />

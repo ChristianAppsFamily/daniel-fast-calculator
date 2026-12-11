@@ -262,3 +262,30 @@ export function getDanielDayProgress(record: FastingRecord): { x: number; y: num
   const x = Math.min(y, Math.max(1, raw));
   return { x, y };
 }
+
+const DAY_MS = 24 * HOUR_MS;
+
+/** Instant when plan day N (1-based) becomes eligible for check-in. */
+export function getCheckInUnlockMs(startMsValue: number, dayNumber: number): number {
+  return startMsValue + Math.max(0, dayNumber - 1) * DAY_MS;
+}
+
+/**
+ * Current plan day from elapsed 24h blocks since start.
+ * Returns 0 before start; capped at lengthDays once the last day unlocks.
+ */
+export function getElapsedPlanDay(startMsValue: number, nowMs: number, lengthDays: number): number {
+  if (nowMs < startMsValue) return 0;
+  const day = Math.floor((nowMs - startMsValue) / DAY_MS) + 1;
+  return Math.min(lengthDays, Math.max(1, day));
+}
+
+/** Short remaining-time label for unlock Alerts, e.g. "5h 12m". */
+export function formatUnlockRemaining(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / MINUTE_MS));
+  const hours = Math.floor(total / 60);
+  const minutes = total % 60;
+  if (hours <= 0) return `${minutes}m`;
+  if (minutes === 0) return `${hours}h`;
+  return `${hours}h ${minutes}m`;
+}

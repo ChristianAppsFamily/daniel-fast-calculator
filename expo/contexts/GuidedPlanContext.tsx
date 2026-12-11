@@ -1,9 +1,9 @@
 import createContextHook from '@nkzw/create-context-hook';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { daysBetweenKeys, localDateKey } from '@/utils/fastSession';
+import { daysBetweenKeys, getCheckInUnlockMs, localDateKey } from '@/utils/fastSession';
 
-/** Session-scoped Daniel Fast day check-ins (local date keys). */
+/** Session-scoped day check-ins (local date keys) for any open fast. */
 const DANIEL_CHECKINS_KEY = '@daniel_checkins_v1';
 
 interface StoredCheckIns {
@@ -75,7 +75,7 @@ export const [GuidedPlanProvider, useGuidedPlan] = createContextHook(() => {
     setStore(next);
     writeQueueRef.current = writeQueueRef.current
       .then(() => AsyncStorage.setItem(DANIEL_CHECKINS_KEY, JSON.stringify(next)))
-      .catch((error) => console.error('Error saving Daniel Fast check-ins', error));
+      .catch((error) => console.error('Error saving fast check-ins', error));
   }, []);
 
   const checkedDaysForSession = useCallback(
@@ -95,20 +95,22 @@ export const [GuidedPlanProvider, useGuidedPlan] = createContextHook(() => {
   );
 
   /**
-   * Marks a local day checked in for a Daniel Fast session.
-   * Returns false when the day is already checked or outside the allowed window.
+   * Marks a plan day checked in. Requires the 24h unlock window for that day index.
+   * Returns false when already checked, out of range, or not yet unlocked.
    */
   const checkInDay = useCallback(
     (
       sessionId: string,
       dateKey: string,
-      options: { startDateKey: string; lengthDays: number; todayKey: string },
+      options: { startDateKey: string; startMs: number; lengthDays: number; nowMs: number },
     ): boolean => {
       if (!sessionId || !dateKey) return false;
-      const { startDateKey, lengthDays, todayKey } = options;
-      const lastPlanKey = dateKeyForPlanDay(startDateKey, lengthDays);
-      const maxAllowed = todayKey < lastPlanKey ? todayKey : lastPlanKey;
-      if (dateKey < startDateKey || dateKey > maxAllowed) return false;
+      const { startDateKey, startMs, lengthDays, nowMs } = options;
+      if (dateKey < startDateKey) return false;
+
+      const dayNumber = daysBetweenKeys(startDateKey, dateKey) + 1;
+      if (dayNumber < 1 || dayNumber > lengthDays) return false;
+      if (nowMs < getCheckInUnlockMs(startMs, dayNumber)) return false;
 
       const existing = storeRef.current.bySession[sessionId] ?? [];
       if (existing.includes(dateKey)) return false;
@@ -125,10 +127,26 @@ export const [GuidedPlanProvider, useGuidedPlan] = createContextHook(() => {
     [persist],
   );
 
+  const uncheckDay = useCallback(
+    (sessionId: string, dateKey: string): boolean => {
+      if (!sessionId || !dateKey) return false;
+      const existing = storeRef.current.bySession[sessionId] ?? [];
+      if (!existing.includes(dateKey)) return false;
+      const nextDays = existing.filter((key) => key !== dateKey);
+      const bySession = { ...storeRef.current.bySession };
+      if (nextDays.length === 0) delete bySession[sessionId];
+      else bySession[sessionId] = nextDays;
+      persist({ bySession });
+      return true;
+    },
+    [persist],
+  );
+
   return {
     isLoaded,
     checkedDaysForSession,
     isDayChecked,
     checkInDay,
+    uncheckDay,
   };
 });

@@ -1,74 +1,132 @@
-import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Check } from 'lucide-react-native';
 import ConfettiCannon from 'react-native-confetti-cannon';
 import { useTheme } from '@/contexts/ThemeContext';
 import {
   dateKeyForPlanDay,
-  getPlanDayNumber,
   useGuidedPlan,
 } from '@/contexts/GuidedPlanContext';
-import { useFasting } from '@/contexts/FastingContext';
 import { layout } from '@/constants/layout';
 import {
-  findOpenDanielFast,
+  formatFastName,
+  formatUnlockRemaining,
+  getCategoryLabels,
+  getCheckInUnlockMs,
+  getElapsedPlanDay,
   getPlannedDays,
   localDateKey,
+  startMs,
 } from '@/utils/fastSession';
+import type { FastingRecord } from '@/types/fasting';
 
 interface Props {
+  record: FastingRecord;
   nowMs: number;
 }
 
-/** Daniel Fast progress tracker on Today. Only shown while a Daniel Fast is open. */
-export default function GuidedPlanCard({ nowMs }: Props) {
+/** Progress tracker for one open fast session. */
+export default function GuidedPlanCard({ record, nowMs }: Props) {
   const { colors } = useTheme();
-  const { openFasts } = useFasting();
-  const { isLoaded, checkedDaysForSession, checkInDay } = useGuidedPlan();
+  const { isLoaded, checkedDaysForSession, checkInDay, uncheckDay } = useGuidedPlan();
   const [confettiKey, setConfettiKey] = useState(0);
 
-  const danielFast = useMemo(() => findOpenDanielFast(openFasts), [openFasts]);
+  if (!isLoaded) return null;
 
-  if (!isLoaded || !danielFast) return null;
-
-  const todayKey = localDateKey(nowMs);
-  const startDateKey = localDateKey(Date.parse(danielFast.startTime));
-  const lengthDays = getPlannedDays(danielFast);
-  const dayNumber = getPlanDayNumber(startDateKey, nowMs);
-  const dayShown = Math.min(Math.max(dayNumber, 1), lengthDays);
-  const beforeStart = dayNumber < 1;
-  const checked = new Set(checkedDaysForSession(danielFast.id));
-  const todayChecked = checked.has(todayKey);
+  const sessionStart = startMs(record);
+  const startDateKey = localDateKey(sessionStart);
+  const lengthDays = getPlannedDays(record);
+  const elapsedDay = getElapsedPlanDay(sessionStart, nowMs, lengthDays);
+  const beforeStart = nowMs < sessionStart;
+  const dayShown = beforeStart ? 1 : elapsedDay;
+  const checked = new Set(checkedDaysForSession(record.id));
+  const currentDateKey = dateKeyForPlanDay(startDateKey, dayShown);
+  const currentChecked = checked.has(currentDateKey);
+  const currentUnlocked = !beforeStart && nowMs >= getCheckInUnlockMs(sessionStart, dayShown);
   const checkedCount = checked.size;
+  const title = `${formatFastName(getCategoryLabels(record))} Progress Tracker`;
 
   const celebrate = () => {
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     setConfettiKey((value) => value + 1);
   };
 
-  const handleCheckIn = (dateKey: string) => {
-    const ok = checkInDay(danielFast.id, dateKey, {
+  const showLockedAlert = (day: number) => {
+    const unlockAt = getCheckInUnlockMs(sessionStart, day);
+    const remaining = formatUnlockRemaining(unlockAt - nowMs);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    Alert.alert(
+      'Not yet',
+      `Day ${day} unlocks in ${remaining}. Check in after 24 hours from the previous day.`,
+    );
+  };
+
+  const confirmUncheck = (day: number, dateKey: string) => {
+    Alert.alert('Remove check-in?', `Day ${day} will be unmarked.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: () => {
+          if (uncheckDay(record.id, dateKey)) {
+            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          }
+        },
+      },
+    ]);
+  };
+
+  const handleCheckIn = (day: number, dateKey: string) => {
+    const ok = checkInDay(record.id, dateKey, {
       startDateKey,
+      startMs: sessionStart,
       lengthDays,
-      todayKey,
+      nowMs,
     });
     if (ok) celebrate();
   };
 
-  const subtitle = beforeStart
-    ? 'Your Daniel Fast has not started yet. Check-in unlocks on day 1.'
-    : todayChecked
-      ? `Day ${dayShown} checked in.`
-      : "Check in to mark today's progress.";
+  const handleBoxPress = (day: number, dateKey: string) => {
+    if (checked.has(dateKey)) {
+      confirmUncheck(day, dateKey);
+      return;
+    }
+    if (beforeStart || nowMs < getCheckInUnlockMs(sessionStart, day)) {
+      showLockedAlert(day);
+      return;
+    }
+    handleCheckIn(day, dateKey);
+  };
+
+  const handlePrimary = () => {
+    if (beforeStart) return;
+    if (!currentUnlocked) {
+      showLockedAlert(dayShown);
+      return;
+    }
+    if (currentChecked) return;
+    handleCheckIn(dayShown, currentDateKey);
+  };
+
+  let subtitle: string;
+  if (beforeStart) {
+    subtitle = 'Your fast has not started yet. Check-in unlocks on day 1.';
+  } else if (currentChecked) {
+    subtitle = `Day ${dayShown} checked in.`;
+  } else if (!currentUnlocked) {
+    subtitle = `Day ${dayShown} unlocks in ${formatUnlockRemaining(getCheckInUnlockMs(sessionStart, dayShown) - nowMs)}.`;
+  } else {
+    subtitle = "Check in to mark today's progress.";
+  }
 
   return (
     <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
       <Text style={[styles.title, { color: colors.text }]} accessibilityRole="header">
-        Daniel Fasting Progress Tracker
+        {title}
       </Text>
       <Text style={[styles.line, { color: colors.primary }]}>
-        {beforeStart ? `${lengthDays}-day Daniel Fast` : `Day ${dayShown} of ${lengthDays}`}
+        {beforeStart ? `${lengthDays}-day plan` : `Day ${dayShown} of ${lengthDays}`}
       </Text>
       <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{subtitle}</Text>
 
@@ -82,20 +140,18 @@ export default function GuidedPlanCard({ nowMs }: Props) {
             const day = index + 1;
             const dateKey = dateKeyForPlanDay(startDateKey, day);
             const isChecked = checked.has(dateKey);
-            const isFuture = dateKey > todayKey;
-            const canTap = !isChecked && !isFuture;
+            const isLocked = nowMs < getCheckInUnlockMs(sessionStart, day);
 
             return (
               <Pressable
                 key={dateKey}
-                disabled={!canTap}
-                onPress={() => handleCheckIn(dateKey)}
+                onPress={() => handleBoxPress(day, dateKey)}
                 accessibilityRole="button"
-                accessibilityState={{ disabled: !canTap, checked: isChecked }}
+                accessibilityState={{ checked: isChecked }}
                 accessibilityLabel={
                   isChecked
-                    ? `Day ${day} checked in`
-                    : isFuture
+                    ? `Day ${day} checked in. Tap to remove.`
+                    : isLocked
                       ? `Day ${day}, locked`
                       : `Day ${day}, tap to check in`
                 }
@@ -104,7 +160,7 @@ export default function GuidedPlanCard({ nowMs }: Props) {
                   {
                     borderColor: isChecked ? colors.success : colors.border,
                     backgroundColor: isChecked ? colors.success : colors.background,
-                    opacity: pressed && canTap ? 0.85 : isFuture ? 0.45 : 1,
+                    opacity: pressed ? 0.85 : isLocked && !isChecked ? 0.45 : 1,
                   },
                 ]}
               >
@@ -121,20 +177,24 @@ export default function GuidedPlanCard({ nowMs }: Props) {
 
       {!beforeStart && (
         <Pressable
-          disabled={todayChecked}
-          onPress={() => handleCheckIn(todayKey)}
+          disabled={currentChecked}
+          onPress={handlePrimary}
           accessibilityRole="button"
-          accessibilityState={{ disabled: todayChecked }}
+          accessibilityState={{ disabled: currentChecked }}
           style={({ pressed }) => [
             styles.button,
             {
-              backgroundColor: todayChecked ? colors.border : colors.primary,
-              opacity: pressed && !todayChecked ? 0.85 : 1,
+              backgroundColor: currentChecked ? colors.border : colors.primary,
+              opacity: pressed && !currentChecked ? 0.85 : 1,
             },
           ]}
         >
-          <Text style={[styles.buttonText, { color: todayChecked ? colors.textSecondary : colors.white }]}>
-            {todayChecked ? `Day ${dayShown} checked in` : `Check in for day ${dayShown}`}
+          <Text style={[styles.buttonText, { color: currentChecked ? colors.textSecondary : colors.white }]}>
+            {currentChecked
+              ? `Day ${dayShown} checked in`
+              : currentUnlocked
+                ? `Check in for day ${dayShown}`
+                : `Day ${dayShown} unlocks soon`}
           </Text>
         </Pressable>
       )}
